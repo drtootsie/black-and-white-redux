@@ -60,9 +60,9 @@ jobs:
       - name: Setup vcpkg (x64-uwp)
         uses: lukka/run-vcpkg@v11
         with:
-          vcpkgJson: 'vcpkg.json'
           vcpkgDirectory: '${{ github.workspace }}/vcpkg'
           vcpkgGitCommitId: 'b2cb0da531c2f1f740045bfe7c4dac59f0b2b69c'
+          doNotCache: true
       - name: Configure CMake (WindowsStore / UWP)
         shell: pwsh
         run: |
