@@ -61,7 +61,7 @@ jobs:
         uses: lukka/run-vcpkg@v11
         with:
           vcpkgDirectory: '${{ github.workspace }}/vcpkg'
-          vcpkgGitCommitId: 'b2cb0da531c2f1f740045bfe7c4dac59f0b2b69c'
+          vcpkgGitCommitId: 'd07e37a8b507a250a09696253b41e1a82df0240e'
           doNotCache: true
       - name: Configure CMake (WindowsStore / UWP)
         shell: pwsh
