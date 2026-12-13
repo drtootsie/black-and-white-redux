@@ -83,7 +83,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path staging | Out-Null
           Copy-Item build-uwp\Release\black_and_white_redux.exe staging\
           if (Test-Path build-uwp\Release\SDL2.dll) { Copy-Item build-uwp\Release\SDL2.dll staging\ }
-          Copy-Item uwp\Package.appxmanifest staging\
+          Copy-Item uwp\Package.appxmanifest staging\AppxManifest.xml
           Copy-Item -Recurse uwp\Assets staging\Assets
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Select-Object -Last 1 -ExpandProperty FullName
           & $makeappx pack /d staging /p black_and_white_redux.appx /o
