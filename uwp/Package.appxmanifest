@@ -10,7 +10,7 @@
       Version="0.1.0.0" />
 
   <Properties>
-    <DisplayName>Black & White Redux</DisplayName>
+    <DisplayName>Black &amp; White Redux</DisplayName>
     <PublisherDisplayName>Pepper Pancoast</PublisherDisplayName>
     <Logo>Assets/StoreLogo.png</Logo>
   </Properties>
