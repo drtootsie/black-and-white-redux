@@ -25,7 +25,7 @@
 
   <Applications>
     <Application Id="App"
-      Executable="$targetnametoken$.exe"
+      Executable="black_and_white_redux.exe"
       EntryPoint="BlackAndWhiteRedux.App">
       <uap:VisualElements
           DisplayName="Black & White Redux"
