@@ -20,6 +20,19 @@ jobs:
           name: black-and-white-redux-linux
           path: build/black_and_white_redux
 
+  build-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsdl2-dev
+      - name: Configure & Build
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+      - uses: actions/upload-artifact@v4
+        with:
+          name: black-and-white-redux-linux-arm64
+          path: build/black_and_white_redux
+
   build-windows:
     runs-on: windows-latest
     steps:
@@ -49,6 +62,7 @@ jobs:
         with:
           vcpkgJson: 'vcpkg.json'
           vcpkgDirectory: '${{ github.workspace }}/vcpkg'
+          vcpkgGitCommitId: 'b2cb0da531c2f1f740045bfe7c4dac59f0b2b69c'
       - name: Configure CMake (WindowsStore / UWP)
         shell: pwsh
         run: |
