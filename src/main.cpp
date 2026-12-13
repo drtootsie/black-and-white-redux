@@ -3,6 +3,13 @@
 #else
 #include <SDL.h>
 #endif
+#if defined(WINAPI_FAMILY) && (WINAPI_FAMILY == WINAPI_FAMILY_APP)
+#include <windows.h>
+int SDL_main(int argc, char* argv[]);
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    return SDL_WinRTRunApp(SDL_main, nullptr);
+}
+#endif
 #include <cmath>
 #include <cstdint>
 
