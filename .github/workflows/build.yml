@@ -1,0 +1,77 @@
+name: Build Black & White Redux
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libsdl2-dev
+      - name: Configure & Build
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+      - uses: actions/upload-artifact@v4
+        with:
+          name: black-and-white-redux-linux
+          path: build/black_and_white_redux
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download SDL2 Dev (VC)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-devel-2.30.10-VC.zip" -OutFile sdl2.zip
+          Expand-Archive sdl2.zip -DestinationPath C:\sdl2
+      - name: Configure & Build
+        shell: pwsh
+        run: |
+          cmake -B build -DSDL2_DIR=C:\sdl2\SDL2-2.30.10\cmake
+          cmake --build build --config Release
+          Copy-Item C:\sdl2\SDL2-2.30.10\lib\x64\SDL2.dll build\Release\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: black-and-white-redux-windows
+          path: build/Release/
+
+  build-xbox-uwp:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup vcpkg (x64-uwp)
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJson: 'vcpkg.json'
+          vcpkgDirectory: '${{ github.workspace }}/vcpkg'
+      - name: Configure CMake (WindowsStore / UWP)
+        shell: pwsh
+        run: |
+          cmake -B build-uwp -S . `
+            -A x64 `
+            -DCMAKE_SYSTEM_NAME=WindowsStore `
+            -DCMAKE_SYSTEM_VERSION=10.0 `
+            -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-uwp
+      - name: Build UWP Binary
+        shell: pwsh
+        run: cmake --build build-uwp --config Release
+      - name: Package Xbox Dev Mode .appx
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path staging | Out-Null
+          Copy-Item build-uwp\Release\black_and_white_redux.exe staging\
+          if (Test-Path build-uwp\Release\SDL2.dll) { Copy-Item build-uwp\Release\SDL2.dll staging\ }
+          Copy-Item uwp\Package.appxmanifest staging\
+          Copy-Item -Recurse uwp\Assets staging\Assets
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Select-Object -Last 1 -ExpandProperty FullName
+          & $makeappx pack /d staging /p black_and_white_redux.appx /o
+      - uses: actions/upload-artifact@v4
+        with:
+          name: black-and-white-redux-xbox-uwp
+          path: black_and_white_redux.appx
