@@ -30,6 +30,17 @@ SDL_Color color_for_object(bw::ObjectKind kind) {
     return {255, 255, 255, 255};
 }
 
+SDL_Color color_for_miracle(bw::MiracleKind kind) {
+    switch (kind) {
+    case bw::MiracleKind::FoodBounty: return {250, 204, 21, 255};
+    case bw::MiracleKind::RainCloud:  return {56, 189, 248, 255};
+    case bw::MiracleKind::Fireball:   return {239, 68, 68, 255};
+    case bw::MiracleKind::HealWave:   return {52, 211, 153, 255};
+    case bw::MiracleKind::None:       return {255, 255, 255, 255};
+    }
+    return {255, 255, 255, 255};
+}
+
 void draw_circle_outline(SDL_Renderer* renderer, int cx, int cy, int radius) {
     constexpr int kSegments = 24;
     for (int i = 0; i < kSegments; ++i) {
@@ -107,17 +118,45 @@ int main(int argc, char* argv[]) {
             if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
                     world.try_grab_or_release();
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+                    world.wheel_open = true;
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+                    world.recording_gesture = true;
+                    world.gesture_points.clear();
+                    world.record_gesture_point(world.hand.pos);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
                     world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
                     world.alignment = std::max(-1.0f, world.alignment - 0.2f);
                 }
             }
+            if (e.type == SDL_CONTROLLERBUTTONUP) {
+                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER && world.wheel_open) {
+                    world.wheel_open = false;
+                    world.cast_miracle(world.wheel_selection, world.hand.pos);
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER && world.recording_gesture) {
+                    world.finish_gesture();
+                }
+            }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
                 if (e.key.keysym.sym == SDLK_SPACE) world.try_grab_or_release();
+                if (e.key.keysym.sym == SDLK_e) world.wheel_open = true;
+                if (e.key.keysym.sym == SDLK_q) {
+                    world.recording_gesture = true;
+                    world.gesture_points.clear();
+                    world.record_gesture_point(world.hand.pos);
+                }
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 if (e.key.keysym.sym == SDLK_2) world.alignment = std::max(-1.0f, world.alignment - 0.2f);
+            }
+            if (e.type == SDL_KEYUP) {
+                if (e.key.keysym.sym == SDLK_e && world.wheel_open) {
+                    world.wheel_open = false;
+                    world.cast_miracle(world.wheel_selection, world.hand.pos);
+                } else if (e.key.keysym.sym == SDLK_q && world.recording_gesture) {
+                    world.finish_gesture();
+                }
             }
         }
 
@@ -134,7 +173,15 @@ int main(int argc, char* argv[]) {
         if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) move.y -= 1.0f;
         if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) move.y += 1.0f;
 
-        world.update_hand(move, dt);
+        if (world.wheel_open) {
+            world.wheel_selection = bw::World::select_wheel_miracle(move, world.wheel_selection);
+            world.update_hand({0.0f, 0.0f}, dt);
+        } else {
+            world.update_hand(move, dt);
+            if (world.recording_gesture) {
+                world.record_gesture_point(world.hand.pos);
+            }
+        }
         world.step(dt);
 
         SDL_SetRenderDrawColor(renderer, 18, 21, 33, 255);
@@ -203,9 +250,59 @@ int main(int argc, char* argv[]) {
             255);
         SDL_RenderFillRect(renderer, &creature);
 
+        // Active miracle shockwaves
+        for (const auto& m : world.active_miracles) {
+            SDL_Color mc = color_for_miracle(m.kind);
+            SDL_SetRenderDrawColor(renderer, mc.r, mc.g, mc.b, 255);
+            draw_circle_outline(renderer, static_cast<int>(m.pos.x), static_cast<int>(m.pos.y), static_cast<int>(m.radius));
+        }
+
+        // Quick-draw gesture trail
+        if (world.gesture_points.size() >= 2) {
+            SDL_SetRenderDrawColor(renderer, 224, 242, 254, 255);
+            for (size_t i = 1; i < world.gesture_points.size(); ++i) {
+                SDL_RenderDrawLine(
+                    renderer,
+                    static_cast<int>(world.gesture_points[i - 1].x),
+                    static_cast<int>(world.gesture_points[i - 1].y),
+                    static_cast<int>(world.gesture_points[i].x),
+                    static_cast<int>(world.gesture_points[i].y));
+            }
+        }
+
         // God Hand cursor (filled when holding, outlined ring when open)
         int hx = static_cast<int>(world.hand.pos.x);
         int hy = static_cast<int>(world.hand.pos.y);
+
+        // Radial miracle wheel (RB / E)
+        if (world.wheel_open) {
+            constexpr int kWheelRadius = 64;
+            SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+            draw_circle_outline(renderer, hx, hy, kWheelRadius);
+
+            struct WheelSlot { bw::MiracleKind kind; int dx; int dy; };
+            const WheelSlot slots[] = {
+                {bw::MiracleKind::FoodBounty, 0, -kWheelRadius},
+                {bw::MiracleKind::RainCloud, kWheelRadius, 0},
+                {bw::MiracleKind::Fireball, 0, kWheelRadius},
+                {bw::MiracleKind::HealWave, -kWheelRadius, 0},
+            };
+            for (const auto& slot : slots) {
+                SDL_Color sc = color_for_miracle(slot.kind);
+                SDL_SetRenderDrawColor(renderer, sc.r, sc.g, sc.b, 255);
+                bool selected = (slot.kind == world.wheel_selection);
+                int sx = hx + slot.dx;
+                int sy = hy + slot.dy;
+                SDL_Rect node{sx - (selected ? 12 : 8), sy - (selected ? 12 : 8), selected ? 24 : 16, selected ? 24 : 16};
+                if (selected) {
+                    SDL_RenderFillRect(renderer, &node);
+                    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+                    draw_circle_outline(renderer, sx, sy, 17);
+                } else {
+                    SDL_RenderDrawRect(renderer, &node);
+                }
+            }
+        }
         SDL_SetRenderDrawColor(
             renderer,
             world.alignment >= 0.0f ? 186 : 248,

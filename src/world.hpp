@@ -13,9 +13,33 @@ enum class ObjectKind {
     Grain,
 };
 
+enum class MiracleKind {
+    None,
+    FoodBounty,
+    RainCloud,
+    Fireball,
+    HealWave,
+};
+
+enum class GestureKind {
+    None,
+    Circle,
+    Zigzag,
+    Spiral,
+};
+
 struct Vec2 {
     float x = 0.0f;
     float y = 0.0f;
+};
+
+struct ActiveMiracle {
+    MiracleKind kind = MiracleKind::None;
+    Vec2 pos{};
+    float radius = 10.0f;
+    float max_radius = 140.0f;
+    float age = 0.0f;
+    float duration = 0.75f;
 };
 
 struct WorldObject {
@@ -46,11 +70,35 @@ public:
     Vec2 creature_pos{520.0f, 420.0f};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
+    std::vector<ActiveMiracle> active_miracles;
+    bool wheel_open = false;
+    MiracleKind wheel_selection = MiracleKind::FoodBounty;
+    bool recording_gesture = false;
+    std::vector<Vec2> gesture_points;
+    int next_object_id = 1;
 
     void init_default_objects();
 
     /// Apply a radial deadzone and smooth rescaling to raw SDL_GameController axis values.
     static Vec2 normalize_stick(int16_t raw_x, int16_t raw_y, float deadzone = 0.18f);
+
+    /// Map stick direction to one of 4 radial wheel miracle slots.
+    static MiracleKind select_wheel_miracle(Vec2 stick_input, MiracleKind fallback = MiracleKind::FoodBounty);
+
+    /// Classify a 2D point stroke into Circle, Zigzag, Spiral, or None.
+    static GestureKind recognize_gesture(const std::vector<Vec2>& points);
+
+    /// Map a recognized gesture to its corresponding miracle.
+    static MiracleKind miracle_for_gesture(GestureKind gesture);
+
+    /// Cast a miracle at the given world position, applying alignment and world effects.
+    void cast_miracle(MiracleKind kind, Vec2 pos);
+
+    /// Append a sampled point to the active gesture stroke if moved far enough.
+    void record_gesture_point(Vec2 p);
+
+    /// Finish recording the gesture, recognize it, and cast if valid.
+    MiracleKind finish_gesture();
 
     /// Advance God Hand cursor using normalized movement input (-1..1 per axis).
     void update_hand(Vec2 move_input, float dt);

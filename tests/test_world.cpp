@@ -131,6 +131,100 @@ void test_thrown_object_bounces_off_bounds() {
     CHECK(world.objects[0].vel.x < 0.0f);
 }
 
+void test_wheel_selection() {
+    CHECK(bw::World::select_wheel_miracle({0.0f, 0.0f}, bw::MiracleKind::HealWave) == bw::MiracleKind::HealWave);
+    CHECK(bw::World::select_wheel_miracle({0.0f, -1.0f}) == bw::MiracleKind::FoodBounty);
+    CHECK(bw::World::select_wheel_miracle({1.0f, 0.0f}) == bw::MiracleKind::RainCloud);
+    CHECK(bw::World::select_wheel_miracle({0.0f, 1.0f}) == bw::MiracleKind::Fireball);
+    CHECK(bw::World::select_wheel_miracle({-1.0f, 0.0f}) == bw::MiracleKind::HealWave);
+}
+
+void test_gesture_recognition() {
+    // Circle stroke
+    std::vector<bw::Vec2> circle;
+    for (int i = 0; i <= 24; ++i) {
+        float a = static_cast<float>(i) * 6.2831853f / 24.0f;
+        circle.push_back({500.0f + std::cos(a) * 60.0f, 300.0f + std::sin(a) * 60.0f});
+    }
+    CHECK(bw::World::recognize_gesture(circle) == bw::GestureKind::Circle);
+    CHECK(bw::World::miracle_for_gesture(bw::GestureKind::Circle) == bw::MiracleKind::RainCloud);
+
+    // Zigzag stroke
+    std::vector<bw::Vec2> zigzag{
+        {300.0f, 300.0f}, {330.0f, 270.0f}, {360.0f, 240.0f},
+        {390.0f, 280.0f}, {420.0f, 320.0f},
+        {450.0f, 280.0f}, {480.0f, 240.0f},
+        {510.0f, 280.0f}, {540.0f, 320.0f}
+    };
+    CHECK(bw::World::recognize_gesture(zigzag) == bw::GestureKind::Zigzag);
+    CHECK(bw::World::miracle_for_gesture(bw::GestureKind::Zigzag) == bw::MiracleKind::Fireball);
+
+    // Spiral stroke (2 turns expanding outward)
+    std::vector<bw::Vec2> spiral;
+    for (int i = 0; i <= 40; ++i) {
+        float t = static_cast<float>(i) / 40.0f;
+        float a = t * 2.0f * 6.2831853f;
+        float r = 10.0f + 70.0f * t;
+        spiral.push_back({640.0f + std::cos(a) * r, 360.0f + std::sin(a) * r});
+    }
+    CHECK(bw::World::recognize_gesture(spiral) == bw::GestureKind::Spiral);
+    CHECK(bw::World::miracle_for_gesture(bw::GestureKind::Spiral) == bw::MiracleKind::FoodBounty);
+
+    // Short / straight stroke -> None
+    std::vector<bw::Vec2> line{{100.0f, 100.0f}, {120.0f, 100.0f}, {140.0f, 100.0f}};
+    CHECK(bw::World::recognize_gesture(line) == bw::GestureKind::None);
+}
+
+void test_miracle_casting_and_lifecycle() {
+    bw::World world;
+    world.init_default_objects();
+    size_t initial_count = world.objects.size();
+
+    // FoodBounty spawns 2 Grain objects and shifts alignment positive
+    world.cast_miracle(bw::MiracleKind::FoodBounty, {640.0f, 360.0f});
+    CHECK(world.objects.size() == initial_count + 2);
+    CHECK(world.alignment > 0.0f);
+    CHECK(world.active_miracles.size() == 1);
+
+    // RainCloud spawns 1 Tree object
+    world.cast_miracle(bw::MiracleKind::RainCloud, {500.0f, 300.0f});
+    CHECK(world.objects.size() == initial_count + 3);
+    CHECK(world.objects.back().kind == bw::ObjectKind::Tree);
+
+    // Fireball blasts nearby object outward and shifts alignment negative
+    bw::World blast_world;
+    blast_world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Villager, {680.0f, 360.0f}, {}, 9.0f, 1.0f, false});
+    blast_world.cast_miracle(bw::MiracleKind::Fireball, {640.0f, 360.0f});
+    CHECK(blast_world.objects[0].vel.x > 100.0f);
+    CHECK(blast_world.alignment < 0.0f);
+
+    // HealWave calms moving object
+    blast_world.cast_miracle(bw::MiracleKind::HealWave, {680.0f, 360.0f});
+    CHECK(near(blast_world.objects[0].vel.x, 0.0f));
+    CHECK(near(blast_world.objects[0].vel.y, 0.0f));
+
+    // Active miracles expand and expire after duration
+    float r0 = blast_world.active_miracles[0].radius;
+    blast_world.step(0.2f);
+    CHECK(blast_world.active_miracles[0].radius > r0);
+    blast_world.step(1.0f);
+    CHECK(blast_world.active_miracles.empty());
+
+    // End-to-end gesture recording + finish_gesture
+    bw::World gesture_world;
+    gesture_world.hand.pos = {640.0f, 360.0f};
+    gesture_world.recording_gesture = true;
+    for (int i = 0; i <= 24; ++i) {
+        float a = static_cast<float>(i) * 6.2831853f / 24.0f;
+        gesture_world.record_gesture_point({640.0f + std::cos(a) * 60.0f, 360.0f + std::sin(a) * 60.0f});
+    }
+    CHECK(gesture_world.finish_gesture() == bw::MiracleKind::RainCloud);
+    CHECK(!gesture_world.recording_gesture);
+    CHECK(gesture_world.gesture_points.empty());
+    CHECK(gesture_world.objects.size() == 1);
+    CHECK(gesture_world.objects[0].kind == bw::ObjectKind::Tree);
+}
+
 } // namespace
 
 int main() {
@@ -139,6 +233,9 @@ int main() {
     test_grab_follow_and_throw();
     test_out_of_range_grab_fails_and_default_objects();
     test_thrown_object_bounces_off_bounds();
+    test_wheel_selection();
+    test_gesture_recognition();
+    test_miracle_casting_and_lifecycle();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
