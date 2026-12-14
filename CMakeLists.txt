@@ -9,6 +9,7 @@ find_package(SDL2 REQUIRED)
 
 set(SOURCES
     src/main.cpp
+    src/world.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
@@ -41,4 +42,19 @@ if(MSVC)
     target_compile_options(black_and_white_redux PRIVATE /W4)
 else()
     target_compile_options(black_and_white_redux PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
+    enable_testing()
+    add_executable(test_world
+        tests/test_world.cpp
+        src/world.cpp
+    )
+    target_include_directories(test_world PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    if(MSVC)
+        target_compile_options(test_world PRIVATE /W4)
+    else()
+        target_compile_options(test_world PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME world_tests COMMAND test_world)
 endif()

@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace bw {
+
+enum class ObjectKind {
+    Villager,
+    Tree,
+    Rock,
+    Fish,
+    Grain,
+};
+
+struct Vec2 {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct WorldObject {
+    int id = 0;
+    ObjectKind kind = ObjectKind::Rock;
+    Vec2 pos{};
+    Vec2 vel{};
+    float radius = 10.0f;
+    float mass = 1.0f;
+    bool held = false;
+};
+
+struct GodHand {
+    Vec2 pos{640.0f, 360.0f};
+    Vec2 vel{0.0f, 0.0f};
+    int held_id = -1;
+    float grab_radius = 34.0f;
+};
+
+class World {
+public:
+    static constexpr float kWidth = 1280.0f;
+    static constexpr float kHeight = 720.0f;
+    static constexpr float kHandMargin = 16.0f;
+    static constexpr float kHandMaxSpeed = 420.0f;
+
+    GodHand hand{};
+    Vec2 creature_pos{520.0f, 420.0f};
+    float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
+    std::vector<WorldObject> objects;
+
+    void init_default_objects();
+
+    /// Apply a radial deadzone and smooth rescaling to raw SDL_GameController axis values.
+    static Vec2 normalize_stick(int16_t raw_x, int16_t raw_y, float deadzone = 0.18f);
+
+    /// Advance God Hand cursor using normalized movement input (-1..1 per axis).
+    void update_hand(Vec2 move_input, float dt);
+
+    /// Grab the nearest object within reach, or throw the currently held object.
+    /// Returns true if an object was grabbed or thrown.
+    bool try_grab_or_release();
+
+    /// Step object physics, held-object tracking, and creature following.
+    void step(float dt);
+
+    /// Returns the nearest grabbable object under the hand, or nullptr if none in range.
+    const WorldObject* find_nearest_grabbable() const;
+
+    /// Returns the currently held object, or nullptr.
+    const WorldObject* find_held_object() const;
+};
+
+} // namespace bw
