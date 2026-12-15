@@ -225,6 +225,59 @@ void test_miracle_casting_and_lifecycle() {
     CHECK(gesture_world.objects[0].kind == bw::ObjectKind::Tree);
 }
 
+void test_village_totem_worship_and_resource_dropoff() {
+    bw::World world;
+    world.village.food = 40.0f;
+    world.village.wood = 35.0f;
+    world.village.housing = 50.0f;
+    world.village.prayer = 40.0f;
+    world.village.mana = 10.0f;
+
+    // Place a villager near the Totem and a held Grain (held must NOT be consumed)
+    world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Villager, {680.0f, 360.0f}, {}, 9.0f, 1.0f, false});
+    world.objects.push_back(bw::WorldObject{2, bw::ObjectKind::Grain, {645.0f, 360.0f}, {}, 10.0f, 0.6f, true});
+    // Non-held Fish and Tree within drop radius
+    world.objects.push_back(bw::WorldObject{3, bw::ObjectKind::Fish, {650.0f, 365.0f}, {}, 8.0f, 0.7f, false});
+    world.objects.push_back(bw::WorldObject{4, bw::ObjectKind::Tree, {635.0f, 355.0f}, {}, 16.0f, 2.2f, false});
+
+    float start_x = world.objects[0].pos.x;
+    float start_y = world.objects[0].pos.y;
+    world.step(0.5f);
+
+    // Fish (+25 food) and Tree (+25 wood) consumed; held Grain remains
+    CHECK(world.objects.size() == 2);
+    CHECK(world.village.food > 60.0f);
+    CHECK(world.village.wood > 55.0f);
+    // Housing repairs when wood >= 30
+    CHECK(world.village.housing > 50.0f);
+    // Villager dances at Totem, generating Mana and satisfying Prayer
+    CHECK(world.village.worshipping_count == 1);
+    CHECK(world.village.mana > 10.0f);
+    CHECK(world.village.prayer < 40.0f);
+    CHECK(!near(world.objects[0].pos.x, start_x) || !near(world.objects[0].pos.y, start_y));
+}
+
+void test_village_needs_degradation_and_worship_efficiency() {
+    bw::World healthy;
+    healthy.village.food = 60.0f;
+    healthy.village.housing = 60.0f;
+    healthy.village.mana = 0.0f;
+    healthy.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Villager, {675.0f, 360.0f}, {}, 9.0f, 1.0f, false});
+    healthy.step(1.0f);
+
+    bw::World starving;
+    starving.village.food = 5.0f;
+    starving.village.wood = 2.0f;
+    starving.village.housing = 5.0f;
+    starving.village.mana = 0.0f;
+    starving.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Villager, {675.0f, 360.0f}, {}, 9.0f, 1.0f, false});
+    starving.step(1.0f);
+
+    // Starving/unhoused village generates half as much Mana and loses housing when wood < 10
+    CHECK(healthy.village.mana > starving.village.mana * 1.8f);
+    CHECK(starving.village.housing < 5.0f);
+}
+
 } // namespace
 
 int main() {
@@ -236,6 +289,8 @@ int main() {
     test_wheel_selection();
     test_gesture_recognition();
     test_miracle_casting_and_lifecycle();
+    test_village_totem_worship_and_resource_dropoff();
+    test_village_needs_degradation_and_worship_efficiency();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

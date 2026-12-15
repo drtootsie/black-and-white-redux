@@ -159,6 +159,84 @@ void World::step(float dt) {
         std::remove_if(active_miracles.begin(), active_miracles.end(),
             [](const ActiveMiracle& m) { return m.age >= m.duration; }),
         active_miracles.end());
+
+    step_village(dt);
+}
+
+void World::step_village(float dt) {
+    if (dt <= 0.0f) return;
+
+    village.worship_pulse += dt * 3.0f;
+    village.worshipping_count = 0;
+    int villager_count = 0;
+
+    std::vector<int> consumed_ids;
+    for (auto& obj : objects) {
+        if (obj.kind == ObjectKind::Villager) {
+            ++villager_count;
+            if (!obj.held) {
+                float dx = obj.pos.x - village.totem_pos.x;
+                float dy = obj.pos.y - village.totem_pos.y;
+                float dist_sq = dx * dx + dy * dy;
+                float speed_sq = obj.vel.x * obj.vel.x + obj.vel.y * obj.vel.y;
+                if (dist_sq <= kTotemWorshipRadius * kTotemWorshipRadius && speed_sq <= 60.0f * 60.0f) {
+                    ++village.worshipping_count;
+                    float dist = std::sqrt(dist_sq);
+                    float angle = (dist > 1e-3f) ? std::atan2(dy, dx) : static_cast<float>(obj.id);
+                    angle += 1.4f * dt;
+                    float target_r = clamp_f(dist, 28.0f, kTotemWorshipRadius - 6.0f);
+                    obj.pos.x = village.totem_pos.x + std::cos(angle) * target_r;
+                    obj.pos.y = village.totem_pos.y + std::sin(angle) * target_r;
+                }
+            }
+            continue;
+        }
+
+        if (obj.held) continue;
+        float dx = obj.pos.x - village.totem_pos.x;
+        float dy = obj.pos.y - village.totem_pos.y;
+        if (dx * dx + dy * dy <= kTotemDropRadius * kTotemDropRadius) {
+            if (obj.kind == ObjectKind::Grain) {
+                village.food = clamp_f(village.food + 20.0f, 0.0f, 100.0f);
+                consumed_ids.push_back(obj.id);
+            } else if (obj.kind == ObjectKind::Fish) {
+                village.food = clamp_f(village.food + 25.0f, 0.0f, 100.0f);
+                consumed_ids.push_back(obj.id);
+            } else if (obj.kind == ObjectKind::Tree) {
+                village.wood = clamp_f(village.wood + 25.0f, 0.0f, 100.0f);
+                consumed_ids.push_back(obj.id);
+            }
+        }
+    }
+
+    if (!consumed_ids.empty()) {
+        objects.erase(
+            std::remove_if(objects.begin(), objects.end(),
+                [&](const WorldObject& obj) {
+                    return std::find(consumed_ids.begin(), consumed_ids.end(), obj.id) != consumed_ids.end();
+                }),
+            objects.end());
+    }
+
+    float v_scale = static_cast<float>(villager_count);
+    village.food = clamp_f(village.food - 0.35f * v_scale * dt, 0.0f, 100.0f);
+    village.wood = clamp_f(village.wood - 0.20f * v_scale * dt, 0.0f, 100.0f);
+
+    if (village.wood >= 30.0f && village.housing < 100.0f) {
+        village.housing = clamp_f(village.housing + 0.8f * dt, 0.0f, 100.0f);
+        village.wood = clamp_f(village.wood - 0.25f * dt, 0.0f, 100.0f);
+    } else if (village.wood < 10.0f) {
+        village.housing = clamp_f(village.housing - 0.35f * dt, 0.0f, 100.0f);
+    }
+
+    village.prayer = clamp_f(
+        village.prayer + (0.6f - 2.5f * static_cast<float>(village.worshipping_count)) * dt,
+        0.0f, 100.0f);
+
+    float efficiency = (village.food > 10.0f && village.housing > 10.0f) ? 1.0f : 0.5f;
+    village.mana = clamp_f(
+        village.mana + static_cast<float>(village.worshipping_count) * 5.0f * efficiency * dt,
+        0.0f, 100.0f);
 }
 
 MiracleKind World::select_wheel_miracle(Vec2 stick_input, MiracleKind fallback) {
@@ -326,6 +404,7 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
         return;
     }
 
+    village.prayer = clamp_f(village.prayer - 12.0f, 0.0f, 100.0f);
     active_miracles.push_back(ActiveMiracle{kind, origin, 12.0f, 140.0f, 0.0f, 0.75f});
 }
 

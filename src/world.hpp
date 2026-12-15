@@ -59,14 +59,28 @@ struct GodHand {
     float grab_radius = 34.0f;
 };
 
+struct VillageState {
+    Vec2 totem_pos{640.0f, 360.0f};
+    float food = 50.0f;
+    float wood = 40.0f;
+    float housing = 60.0f;
+    float prayer = 30.0f;
+    float mana = 25.0f;
+    float worship_pulse = 0.0f;
+    int worshipping_count = 0;
+};
+
 class World {
 public:
     static constexpr float kWidth = 1280.0f;
     static constexpr float kHeight = 720.0f;
     static constexpr float kHandMargin = 16.0f;
     static constexpr float kHandMaxSpeed = 420.0f;
+    static constexpr float kTotemDropRadius = 40.0f;
+    static constexpr float kTotemWorshipRadius = 72.0f;
 
     GodHand hand{};
+    VillageState village{};
     Vec2 creature_pos{520.0f, 420.0f};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
@@ -107,7 +121,10 @@ public:
     /// Returns true if an object was grabbed or thrown.
     bool try_grab_or_release();
 
-    /// Step object physics, held-object tracking, and creature following.
+    /// Step village needs (Food, Wood, Housing, Prayer) and Totem worship/Belief generation.
+    void step_village(float dt);
+
+    /// Step object physics, held-object tracking, village needs, and creature following.
     void step(float dt);
 
     /// Returns the nearest grabbable object under the hand, or nullptr if none in range.

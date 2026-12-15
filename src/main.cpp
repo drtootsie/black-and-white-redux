@@ -207,6 +207,32 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 74, 64, 28, 255);
         SDL_RenderFillRect(renderer, &field);
 
+        // Village Totem & Worship Ring
+        int tx = static_cast<int>(world.village.totem_pos.x);
+        int ty = static_cast<int>(world.village.totem_pos.y);
+        int pulse_r = static_cast<int>(bw::World::kTotemWorshipRadius +
+            (world.village.worshipping_count > 0 ? std::sin(world.village.worship_pulse) * 4.0f : 0.0f));
+        SDL_SetRenderDrawColor(
+            renderer,
+            world.village.worshipping_count > 0 ? 56 : 94,
+            world.village.worshipping_count > 0 ? 189 : 114,
+            world.village.worshipping_count > 0 ? 248 : 132,
+            255);
+        draw_circle_outline(renderer, tx, ty, pulse_r);
+        SDL_SetRenderDrawColor(renderer, 120, 113, 108, 255);
+        draw_circle_outline(renderer, tx, ty, static_cast<int>(bw::World::kTotemDropRadius));
+        SDL_Rect totem_base{tx - 10, ty - 16, 20, 32};
+        SDL_SetRenderDrawColor(renderer, 168, 162, 158, 255);
+        SDL_RenderFillRect(renderer, &totem_base);
+        SDL_Rect totem_cap{tx - 6, ty - 22, 12, 8};
+        SDL_SetRenderDrawColor(
+            renderer,
+            world.alignment >= 0.0f ? 56 : 239,
+            world.alignment >= 0.0f ? 189 : 68,
+            world.alignment >= 0.0f ? 248 : 68,
+            255);
+        SDL_RenderFillRect(renderer, &totem_cap);
+
         const bw::WorldObject* hovered = world.find_nearest_grabbable();
         for (const auto& obj : world.objects) {
             int size = static_cast<int>(obj.radius * 2.0f);
@@ -315,6 +341,34 @@ int main(int argc, char* argv[]) {
             SDL_RenderFillRect(renderer, &hand_rect);
         } else {
             SDL_RenderDrawRect(renderer, &hand_rect);
+        }
+
+        // Village Needs & Belief/Mana HUD (Food, Wood, Housing, Prayer, Mana)
+        struct NeedBar { float value; SDL_Color color; };
+        const NeedBar bars[] = {
+            {world.village.food,    {234, 179, 8, 255}},
+            {world.village.wood,    {34, 139, 78, 255}},
+            {world.village.housing, {217, 119, 6, 255}},
+            {world.village.prayer,  {192, 132, 252, 255}},
+            {world.village.mana,    {56, 189, 248, 255}},
+        };
+        SDL_Rect hud_bg{16, 16, 156, 94};
+        SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
+        SDL_RenderFillRect(renderer, &hud_bg);
+        SDL_SetRenderDrawColor(renderer, 71, 85, 105, 255);
+        SDL_RenderDrawRect(renderer, &hud_bg);
+        for (int i = 0; i < 5; ++i) {
+            int y = 24 + i * 16;
+            SDL_Rect icon{24, y + 1, 10, 10};
+            SDL_SetRenderDrawColor(renderer, bars[i].color.r, bars[i].color.g, bars[i].color.b, 255);
+            SDL_RenderFillRect(renderer, &icon);
+            SDL_Rect track{40, y + 2, 120, 8};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &track);
+            int fill_w = static_cast<int>(std::max(0.0f, std::min(100.0f, bars[i].value)) * 1.2f);
+            SDL_Rect fill{40, y + 2, fill_w, 8};
+            SDL_SetRenderDrawColor(renderer, bars[i].color.r, bars[i].color.g, bars[i].color.b, 255);
+            SDL_RenderFillRect(renderer, &fill);
         }
 
         SDL_RenderPresent(renderer);
