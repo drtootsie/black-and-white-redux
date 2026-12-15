@@ -68,6 +68,16 @@ struct VillageState {
     float mana = 25.0f;
     float worship_pulse = 0.0f;
     int worshipping_count = 0;
+    float influence_radius = 220.0f;
+};
+
+struct NeutralTown {
+    int id = 0;
+    Vec2 pos{};
+    float radius = 56.0f;
+    float belief = 0.0f; // 0..100; >= 100 converts town
+    float fear = 0.0f;   // 0..100; tracks terror from wrathful miracles
+    bool converted = false;
 };
 
 class World {
@@ -78,12 +88,16 @@ public:
     static constexpr float kHandMaxSpeed = 420.0f;
     static constexpr float kTotemDropRadius = 40.0f;
     static constexpr float kTotemWorshipRadius = 72.0f;
+    static constexpr float kBaseInfluenceRadius = 220.0f;
+    static constexpr float kMaxInfluenceRadius = 540.0f;
+    static constexpr float kTownMiracleReach = 180.0f;
 
     GodHand hand{};
     VillageState village{};
     Vec2 creature_pos{520.0f, 420.0f};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
+    std::vector<NeutralTown> neutral_towns;
     std::vector<ActiveMiracle> active_miracles;
     bool wheel_open = false;
     MiracleKind wheel_selection = MiracleKind::FoodBounty;
@@ -126,6 +140,9 @@ public:
 
     /// Step object physics, held-object tracking, village needs, and creature following.
     void step(float dt);
+
+    /// Returns true if the given world position lies inside the village's glowing influence ring.
+    bool is_within_influence(Vec2 p) const;
 
     /// Returns the nearest grabbable object under the hand, or nullptr if none in range.
     const WorldObject* find_nearest_grabbable() const;

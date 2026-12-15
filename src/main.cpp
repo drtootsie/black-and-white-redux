@@ -207,9 +207,43 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 74, 64, 28, 255);
         SDL_RenderFillRect(renderer, &field);
 
-        // Village Totem & Worship Ring
+        // Glowing Influence Ring around player's Totem
         int tx = static_cast<int>(world.village.totem_pos.x);
         int ty = static_cast<int>(world.village.totem_pos.y);
+        int inf_r = static_cast<int>(world.village.influence_radius);
+        SDL_SetRenderDrawColor(
+            renderer,
+            world.alignment >= 0.0f ? 56 : 239,
+            world.alignment >= 0.0f ? 189 : 68,
+            world.alignment >= 0.0f ? 248 : 68,
+            255);
+        draw_circle_outline(renderer, tx, ty, inf_r);
+        draw_circle_outline(renderer, tx, ty, inf_r + 2);
+
+        // Neutral / Converted Towns
+        for (const auto& town : world.neutral_towns) {
+            int ntx = static_cast<int>(town.pos.x);
+            int nty = static_cast<int>(town.pos.y);
+            SDL_Color tc{148, 163, 184, 255};
+            if (town.converted) {
+                tc = (town.fear > 50.0f) ? SDL_Color{239, 68, 68, 255} : SDL_Color{56, 189, 248, 255};
+            }
+            SDL_SetRenderDrawColor(renderer, tc.r, tc.g, tc.b, 255);
+            draw_circle_outline(renderer, ntx, nty, static_cast<int>(town.radius));
+            SDL_Rect hall{ntx - 12, nty - 12, 24, 24};
+            SDL_RenderFillRect(renderer, &hall);
+
+            // Belief progress bar above town
+            SDL_Rect bar_bg{ntx - 25, nty - static_cast<int>(town.radius) - 12, 50, 6};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &bar_bg);
+            int fill_w = static_cast<int>(std::max(0.0f, std::min(100.0f, town.belief)) * 0.5f);
+            SDL_Rect bar_fill{ntx - 25, nty - static_cast<int>(town.radius) - 12, fill_w, 6};
+            SDL_SetRenderDrawColor(renderer, tc.r, tc.g, tc.b, 255);
+            SDL_RenderFillRect(renderer, &bar_fill);
+        }
+
+        // Village Totem & Worship Ring
         int pulse_r = static_cast<int>(bw::World::kTotemWorshipRadius +
             (world.village.worshipping_count > 0 ? std::sin(world.village.worship_pulse) * 4.0f : 0.0f));
         SDL_SetRenderDrawColor(

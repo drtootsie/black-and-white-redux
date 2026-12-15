@@ -11,10 +11,25 @@ float clamp_f(float v, float lo, float hi) {
     return std::max(lo, std::min(v, hi));
 }
 
+bool try_convert_town(NeutralTown& town, VillageState& village) {
+    if (town.converted || town.belief < 100.0f) {
+        return false;
+    }
+    town.converted = true;
+    village.influence_radius = clamp_f(
+        village.influence_radius + 85.0f,
+        World::kBaseInfluenceRadius,
+        World::kMaxInfluenceRadius);
+    village.mana = clamp_f(village.mana + 15.0f, 0.0f, 100.0f);
+    return true;
+}
+
 } // namespace
 
 void World::init_default_objects() {
     objects.clear();
+    neutral_towns.clear();
+    village.influence_radius = kBaseInfluenceRadius;
     next_object_id = 1;
     auto add = [&](ObjectKind kind, float x, float y, float radius, float mass) {
         objects.push_back(WorldObject{next_object_id++, kind, {x, y}, {0.0f, 0.0f}, radius, mass, false});
@@ -41,6 +56,10 @@ void World::init_default_objects() {
     // Grain sheaves in the southern field
     add(ObjectKind::Grain, 590.0f, 540.0f, 10.0f, 0.6f);
     add(ObjectKind::Grain, 640.0f, 555.0f, 10.0f, 0.6f);
+
+    // Neutral towns on the outskirts ready to be impressed or terrified
+    neutral_towns.push_back(NeutralTown{1, {220.0f, 220.0f}, 56.0f, 0.0f, 0.0f, false});
+    neutral_towns.push_back(NeutralTown{2, {1040.0f, 240.0f}, 56.0f, 0.0f, 0.0f, false});
 }
 
 Vec2 World::normalize_stick(int16_t raw_x, int16_t raw_y, float deadzone) {
@@ -237,6 +256,21 @@ void World::step_village(float dt) {
     village.mana = clamp_f(
         village.mana + static_cast<float>(village.worshipping_count) * 5.0f * efficiency * dt,
         0.0f, 100.0f);
+
+    if (village.worshipping_count > 0) {
+        village.influence_radius = clamp_f(
+            village.influence_radius + static_cast<float>(village.worshipping_count) * 4.0f * dt,
+            kBaseInfluenceRadius,
+            kMaxInfluenceRadius);
+    }
+
+    for (auto& town : neutral_towns) {
+        if (town.converted) continue;
+        if (is_within_influence(town.pos)) {
+            town.belief = clamp_f(town.belief + 3.0f * dt, 0.0f, 100.0f);
+            try_convert_town(town, village);
+        }
+    }
 }
 
 MiracleKind World::select_wheel_miracle(Vec2 stick_input, MiracleKind fallback) {
@@ -406,6 +440,21 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
 
     village.prayer = clamp_f(village.prayer - 12.0f, 0.0f, 100.0f);
     active_miracles.push_back(ActiveMiracle{kind, origin, 12.0f, 140.0f, 0.0f, 0.75f});
+
+    for (auto& town : neutral_towns) {
+        if (town.converted) continue;
+        float dx = town.pos.x - origin.x;
+        float dy = town.pos.y - origin.y;
+        if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
+            if (kind == MiracleKind::Fireball) {
+                town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
+                town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
+            } else {
+                town.belief = clamp_f(town.belief + 35.0f, 0.0f, 100.0f);
+            }
+            try_convert_town(town, village);
+        }
+    }
 }
 
 void World::record_gesture_point(Vec2 p) {
@@ -429,6 +478,12 @@ MiracleKind World::finish_gesture() {
         cast_miracle(m, hand.pos);
     }
     return m;
+}
+
+bool World::is_within_influence(Vec2 p) const {
+    float dx = p.x - village.totem_pos.x;
+    float dy = p.y - village.totem_pos.y;
+    return dx * dx + dy * dy <= village.influence_radius * village.influence_radius;
 }
 
 const WorldObject* World::find_nearest_grabbable() const {

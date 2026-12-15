@@ -278,6 +278,58 @@ void test_village_needs_degradation_and_worship_efficiency() {
     CHECK(starving.village.housing < 5.0f);
 }
 
+void test_neutral_town_conversion_by_miracles_and_influence_expansion() {
+    bw::World world;
+    world.init_default_objects();
+    CHECK(world.neutral_towns.size() == 2);
+    CHECK(near(world.village.influence_radius, bw::World::kBaseInfluenceRadius));
+    CHECK(!world.is_within_influence(world.neutral_towns[0].pos));
+    CHECK(!world.is_within_influence(world.neutral_towns[1].pos));
+
+    // Out-of-range miracle does not impress or terrify distant towns
+    world.cast_miracle(bw::MiracleKind::FoodBounty, {640.0f, 360.0f});
+    CHECK(near(world.neutral_towns[0].belief, 0.0f));
+    CHECK(near(world.neutral_towns[1].belief, 0.0f));
+
+    // Impress town 0 with benevolent miracles
+    bw::Vec2 t0 = world.neutral_towns[0].pos;
+    float base_mana = world.village.mana;
+    world.cast_miracle(bw::MiracleKind::FoodBounty, t0);
+    CHECK(world.neutral_towns[0].belief > 30.0f);
+    CHECK(!world.neutral_towns[0].converted);
+
+    world.cast_miracle(bw::MiracleKind::RainCloud, t0);
+    world.cast_miracle(bw::MiracleKind::HealWave, t0);
+    CHECK(world.neutral_towns[0].converted);
+    CHECK(near(world.neutral_towns[0].fear, 0.0f));
+    CHECK(world.village.influence_radius > bw::World::kBaseInfluenceRadius + 50.0f);
+    CHECK(world.village.mana > base_mana);
+
+    // Terrify town 1 with wrathful Fireball miracles
+    bw::Vec2 t1 = world.neutral_towns[1].pos;
+    float radius_after_t0 = world.village.influence_radius;
+    world.cast_miracle(bw::MiracleKind::Fireball, t1);
+    world.cast_miracle(bw::MiracleKind::Fireball, t1);
+    world.cast_miracle(bw::MiracleKind::Fireball, t1);
+    CHECK(world.neutral_towns[1].converted);
+    CHECK(world.neutral_towns[1].fear > 50.0f);
+    CHECK(world.village.influence_radius > radius_after_t0 + 50.0f);
+}
+
+void test_passive_influence_growth_and_conversion() {
+    bw::World world;
+    world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Villager, {675.0f, 360.0f}, {}, 9.0f, 1.0f, false});
+    world.neutral_towns.push_back(bw::NeutralTown{1, {760.0f, 360.0f}, 56.0f, 95.0f, 0.0f, false});
+
+    float r0 = world.village.influence_radius;
+    CHECK(world.is_within_influence(world.neutral_towns[0].pos));
+
+    // Worship expands influence radius and passively converts town inside the ring
+    world.step(2.0f);
+    CHECK(world.village.influence_radius > r0);
+    CHECK(world.neutral_towns[0].converted);
+}
+
 } // namespace
 
 int main() {
@@ -291,6 +343,8 @@ int main() {
     test_miracle_casting_and_lifecycle();
     test_village_totem_worship_and_resource_dropoff();
     test_village_needs_degradation_and_worship_efficiency();
+    test_neutral_town_conversion_by_miracles_and_influence_expansion();
+    test_passive_influence_growth_and_conversion();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
