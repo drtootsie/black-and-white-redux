@@ -4,6 +4,9 @@
 #include <SDL.h>
 #endif
 #if defined(WINAPI_FAMILY) && (WINAPI_FAMILY == WINAPI_FAMILY_APP)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 int SDL_main(int argc, char* argv[]);
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
