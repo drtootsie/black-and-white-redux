@@ -91,8 +91,21 @@ public:
     /// Map a recognized gesture to its corresponding miracle.
     static MiracleKind miracle_for_gesture(GestureKind gesture);
 
-    /// Cast a miracle at the given world position, applying alignment and world effects.
-    void cast_miracle(MiracleKind kind, Vec2 pos);
+    /// Mana cost required to cast the given miracle.
+    static float miracle_mana_cost(MiracleKind kind);
+
+    /// Human-readable miracle name.
+    static const char* miracle_name(MiracleKind kind);
+
+    /// Human-readable gesture name.
+    static const char* gesture_name(GestureKind gesture);
+
+    /// Returns true if the village has enough Mana to cast the miracle.
+    bool can_cast_miracle(MiracleKind kind) const;
+
+    /// Cast a miracle at the given world position, applying alignment, mana cost, and world effects.
+    /// Returns false if the miracle is None or the village lacks sufficient Mana.
+    bool cast_miracle(MiracleKind kind, Vec2 pos);
 
     /// Append a sampled point to the active gesture stroke if moved far enough.
     void record_gesture_point(Vec2 p);

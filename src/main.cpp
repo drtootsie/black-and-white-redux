@@ -128,6 +128,10 @@ int main(int argc, char* argv[]) {
                     world.recording_gesture = true;
                     world.gesture_points.clear();
                     world.record_gesture_point(world.hand.pos);
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+                    world.wheel_open = false;
+                    world.recording_gesture = false;
+                    world.gesture_points.clear();
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
                     world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
@@ -151,6 +155,11 @@ int main(int argc, char* argv[]) {
                     world.gesture_points.clear();
                     world.record_gesture_point(world.hand.pos);
                 }
+                if (e.key.keysym.sym == SDLK_b) {
+                    world.wheel_open = false;
+                    world.recording_gesture = false;
+                    world.gesture_points.clear();
+                }
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 if (e.key.keysym.sym == SDLK_2) world.alignment = std::max(-1.0f, world.alignment - 0.2f);
             }
@@ -165,10 +174,15 @@ int main(int argc, char* argv[]) {
         }
 
         bw::Vec2 move{0.0f, 0.0f};
+        bw::Vec2 right_stick{0.0f, 0.0f};
         if (controller) {
             int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
             int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
             move = bw::World::normalize_stick(lx, ly);
+
+            int16_t rx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
+            int16_t ry = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
+            right_stick = bw::World::normalize_stick(rx, ry);
         }
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
@@ -178,7 +192,9 @@ int main(int argc, char* argv[]) {
         if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) move.y += 1.0f;
 
         if (world.wheel_open) {
-            world.wheel_selection = bw::World::select_wheel_miracle(move, world.wheel_selection);
+            float r_mag_sq = right_stick.x * right_stick.x + right_stick.y * right_stick.y;
+            bw::Vec2 wheel_input = (r_mag_sq >= 0.35f * 0.35f) ? right_stick : move;
+            world.wheel_selection = bw::World::select_wheel_miracle(wheel_input, world.wheel_selection);
             world.update_hand({0.0f, 0.0f}, dt);
         } else {
             world.update_hand(move, dt);
@@ -354,15 +370,20 @@ int main(int argc, char* argv[]) {
                 {bw::MiracleKind::HealWave, -kWheelRadius, 0},
             };
             for (const auto& slot : slots) {
-                SDL_Color sc = color_for_miracle(slot.kind);
+                bool affordable = world.can_cast_miracle(slot.kind);
+                SDL_Color sc = affordable ? color_for_miracle(slot.kind) : SDL_Color{100, 116, 139, 255};
                 SDL_SetRenderDrawColor(renderer, sc.r, sc.g, sc.b, 255);
                 bool selected = (slot.kind == world.wheel_selection);
                 int sx = hx + slot.dx;
                 int sy = hy + slot.dy;
                 SDL_Rect node{sx - (selected ? 12 : 8), sy - (selected ? 12 : 8), selected ? 24 : 16, selected ? 24 : 16};
                 if (selected) {
-                    SDL_RenderFillRect(renderer, &node);
-                    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+                    if (affordable) {
+                        SDL_RenderFillRect(renderer, &node);
+                    } else {
+                        SDL_RenderDrawRect(renderer, &node);
+                    }
+                    SDL_SetRenderDrawColor(renderer, affordable ? 255 : 239, affordable ? 255 : 68, affordable ? 255 : 68, 255);
                     draw_circle_outline(renderer, sx, sy, 17);
                 } else {
                     SDL_RenderDrawRect(renderer, &node);
