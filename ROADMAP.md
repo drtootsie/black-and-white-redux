@@ -4,7 +4,7 @@ Inspired by *Black & White* (2001) and *Black & White 2*.
 
 ## 1. God Hand & World Interaction
 - [x] **Controller-First God Hand:** Smooth Left Stick cursor, `A` to grab/throw villagers, trees, rocks, fish, and grain.
-- [ ] **Gesture Miracle Casting:** Cast miracles via radial wheel (`RB`) or quick-draw stick gestures (*Spiral*, *Zigzag*, *Circle*).
+- [x] **Gesture Miracle Casting:** Cast miracles via radial wheel (`RB`) or quick-draw stick gestures (*Spiral*, *Zigzag*, *Circle*).
 - [ ] **Village Needs & Totem Worship:** Manage Food, Wood, Housing, and Prayer; villagers dance at the Totem to generate Belief/Mana.
 - [ ] **Influence Ring & Neutral Town Conversion:** Expand your glowing border by impressing neutral villages with miracles—or terrifying them.
 

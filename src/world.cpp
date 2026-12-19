@@ -298,8 +298,44 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
     return MiracleKind::None;
 }
 
-void World::cast_miracle(MiracleKind kind, Vec2 pos) {
-    if (kind == MiracleKind::None) return;
+float World::miracle_mana_cost(MiracleKind kind) {
+    switch (kind) {
+    case MiracleKind::FoodBounty: return 4.0f;
+    case MiracleKind::RainCloud:  return 4.0f;
+    case MiracleKind::Fireball:   return 6.0f;
+    case MiracleKind::HealWave:   return 4.0f;
+    case MiracleKind::None:       return 0.0f;
+    }
+    return 0.0f;
+}
+
+const char* World::miracle_name(MiracleKind kind) {
+    switch (kind) {
+    case MiracleKind::FoodBounty: return "Food Bounty";
+    case MiracleKind::RainCloud:  return "Rain Cloud";
+    case MiracleKind::Fireball:   return "Fireball";
+    case MiracleKind::HealWave:   return "Heal Wave";
+    case MiracleKind::None:       return "None";
+    }
+    return "None";
+}
+
+const char* World::gesture_name(GestureKind gesture) {
+    switch (gesture) {
+    case GestureKind::Circle: return "Circle";
+    case GestureKind::Zigzag: return "Zigzag";
+    case GestureKind::Spiral: return "Spiral";
+    case GestureKind::None:   return "None";
+    }
+    return "None";
+}
+
+bool World::can_cast_miracle(MiracleKind kind) const {
+    return kind != MiracleKind::None && village.mana >= miracle_mana_cost(kind);
+}
+
+bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
+    if (!can_cast_miracle(kind)) return false;
 
     float px = clamp_f(pos.x, kHandMargin, kWidth - kHandMargin);
     float py = clamp_f(pos.y, kHandMargin, kHeight - kHandMargin);
@@ -317,6 +353,9 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
         alignment = clamp_f(alignment + 0.15f, -1.0f, 1.0f);
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
             origin, {0.0f, 0.0f}, 16.0f, 2.2f, false});
+        if (is_within_influence(origin)) {
+            village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
+        }
         break;
     case MiracleKind::Fireball: {
         alignment = clamp_f(alignment - 0.20f, -1.0f, 1.0f);
@@ -333,6 +372,7 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
                 float ny = d > 1e-3f ? dy / d : 0.0f;
                 obj.vel.x += nx * speed;
                 obj.vel.y += ny * speed;
+                obj.vz += (140.0f * falloff) / std::max(0.6f, obj.mass);
             }
         }
         break;
@@ -345,14 +385,16 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
             float dy = obj.pos.y - py;
             if (dx * dx + dy * dy <= kHealRadius * kHealRadius) {
                 obj.vel = {0.0f, 0.0f};
+                obj.vz = 0.0f;
             }
         }
         break;
     }
     case MiracleKind::None:
-        return;
+        return false;
     }
 
+    village.mana = clamp_f(village.mana - miracle_mana_cost(kind), 0.0f, 100.0f);
     village.prayer = clamp_f(village.prayer - 12.0f, 0.0f, 100.0f);
     active_miracles.push_back(ActiveMiracle{kind, origin, 12.0f, 140.0f, 0.0f, 0.75f});
 
@@ -365,11 +407,15 @@ void World::cast_miracle(MiracleKind kind, Vec2 pos) {
                 town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
                 town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
             } else {
+                if (kind == MiracleKind::HealWave) {
+                    town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);
+                }
                 town.belief = clamp_f(town.belief + 35.0f, 0.0f, 100.0f);
             }
             try_convert_town(town, village);
         }
     }
+    return true;
 }
 
 void World::record_gesture_point(Vec2 p) {
@@ -389,10 +435,10 @@ MiracleKind World::finish_gesture() {
     GestureKind g = recognize_gesture(gesture_points);
     gesture_points.clear();
     MiracleKind m = miracle_for_gesture(g);
-    if (m != MiracleKind::None) {
-        cast_miracle(m, hand.pos);
+    if (m != MiracleKind::None && cast_miracle(m, hand.pos)) {
+        return m;
     }
-    return m;
+    return MiracleKind::None;
 }
 
 bool World::is_within_influence(Vec2 p) const {

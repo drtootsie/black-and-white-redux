@@ -1,6 +1,7 @@
 #include "world.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <set>
 
@@ -330,6 +331,69 @@ void test_passive_influence_growth_and_conversion() {
     CHECK(world.neutral_towns[0].converted);
 }
 
+void test_miracle_mana_cost_and_gating() {
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::FoodBounty), "Food Bounty") == 0);
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::RainCloud), "Rain Cloud") == 0);
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::Fireball), "Fireball") == 0);
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::HealWave), "Heal Wave") == 0);
+    CHECK(std::strcmp(bw::World::gesture_name(bw::GestureKind::Circle), "Circle") == 0);
+    CHECK(std::strcmp(bw::World::gesture_name(bw::GestureKind::Zigzag), "Zigzag") == 0);
+    CHECK(std::strcmp(bw::World::gesture_name(bw::GestureKind::Spiral), "Spiral") == 0);
+
+    bw::World world;
+    world.village.mana = 7.0f;
+    world.village.prayer = 30.0f;
+
+    CHECK(world.can_cast_miracle(bw::MiracleKind::Fireball));
+    CHECK(!world.can_cast_miracle(bw::MiracleKind::None));
+    CHECK(!world.cast_miracle(bw::MiracleKind::None, {640.0f, 360.0f}));
+
+    // Fireball costs 6.0 mana -> leaves 1.0 mana, 18.0 prayer
+    CHECK(world.cast_miracle(bw::MiracleKind::Fireball, {640.0f, 360.0f}));
+    CHECK(near(world.village.mana, 7.0f - bw::World::miracle_mana_cost(bw::MiracleKind::Fireball)));
+    CHECK(near(world.village.prayer, 18.0f));
+
+    // Remaining 1.0 mana is insufficient for FoodBounty (4.0 mana)
+    CHECK(!world.can_cast_miracle(bw::MiracleKind::FoodBounty));
+    CHECK(!world.cast_miracle(bw::MiracleKind::FoodBounty, {640.0f, 360.0f}));
+    CHECK(world.objects.empty());
+
+    // Quick-draw gesture also respects mana gating
+    world.recording_gesture = true;
+    for (int i = 0; i <= 24; ++i) {
+        float a = static_cast<float>(i) * 6.2831853f / 24.0f;
+        world.record_gesture_point({640.0f + std::cos(a) * 60.0f, 360.0f + std::sin(a) * 60.0f});
+    }
+    CHECK(world.finish_gesture() == bw::MiracleKind::None);
+    CHECK(world.objects.empty());
+}
+
+void test_miracle_world_and_villager_effects() {
+    bw::World world;
+    world.village.food = 40.0f;
+    world.village.mana = 50.0f;
+
+    // RainCloud within influence ring irrigates crops (+5 food) and spawns a Tree
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {640.0f, 360.0f}));
+    CHECK(near(world.village.food, 45.0f));
+    CHECK(world.objects.size() == 1 && world.objects[0].kind == bw::ObjectKind::Tree);
+
+    // Fireball blasts villager outward AND upward in pseudo-3D (vz > 0)
+    world.objects.push_back(bw::WorldObject{99, bw::ObjectKind::Villager, {250.0f, 220.0f}, {}, 9.0f, 1.0f, false});
+    world.neutral_towns.push_back(bw::NeutralTown{1, {220.0f, 220.0f}, 56.0f, 0.0f, 0.0f, false});
+    CHECK(world.cast_miracle(bw::MiracleKind::Fireball, {220.0f, 220.0f}));
+    CHECK(world.objects.back().vel.x > 100.0f);
+    CHECK(world.objects.back().vz > 50.0f);
+    CHECK(world.neutral_towns[0].fear > 40.0f);
+
+    // HealWave calms villager velocity & vz and reduces town fear
+    float fear_before = world.neutral_towns[0].fear;
+    CHECK(world.cast_miracle(bw::MiracleKind::HealWave, {220.0f, 220.0f}));
+    CHECK(near(world.objects.back().vel.x, 0.0f));
+    CHECK(near(world.objects.back().vz, 0.0f));
+    CHECK(world.neutral_towns[0].fear < fear_before);
+}
+
 } // namespace
 
 int main() {
@@ -345,6 +409,8 @@ int main() {
     test_village_needs_degradation_and_worship_efficiency();
     test_neutral_town_conversion_by_miracles_and_influence_expansion();
     test_passive_influence_growth_and_conversion();
+    test_miracle_mana_cost_and_gating();
+    test_miracle_world_and_villager_effects();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
