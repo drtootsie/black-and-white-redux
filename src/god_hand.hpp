@@ -30,6 +30,8 @@ struct WorldObject {
     bool held = false;
     float z = 0.0f;  // Pseudo-3D height above ground
     float vz = 0.0f; // Pseudo-3D vertical velocity
+    bool sick = false; // Villager illness state (cured by HealVillager / HealWave)
+    float crop_hydration = 100.0f; // Crop/grain hydration level (0..100)
 };
 
 struct GodHand {

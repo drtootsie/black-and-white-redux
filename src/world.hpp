@@ -34,6 +34,8 @@ struct ActiveMiracle {
 
 struct VillageState {
     Vec2 totem_pos{640.0f, 360.0f};
+    Vec2 gate_pos{640.0f, 220.0f};
+    Vec2 crop_field_pos{620.0f, 545.0f};
     float food = 50.0f;
     float wood = 40.0f;
     float housing = 60.0f;
@@ -42,6 +44,8 @@ struct VillageState {
     float worship_pulse = 0.0f;
     int worshipping_count = 0;
     float influence_radius = 220.0f;
+    bool gate_guarded = false;
+    float gate_defense = 0.0f; // 0..100; rises while creature guards the village gate
 };
 
 struct NeutralTown {
@@ -64,6 +68,9 @@ public:
     static constexpr float kBaseInfluenceRadius = 220.0f;
     static constexpr float kMaxInfluenceRadius = 540.0f;
     static constexpr float kTownMiracleReach = 180.0f;
+    static constexpr float kCreatureObserveRadius = 320.0f;
+    static constexpr float kChoreInteractRadius = 46.0f;
+    static constexpr float kLeashTetherDistance = 120.0f;
 
     GodHand hand{};
     VillageState village{};
@@ -121,11 +128,32 @@ public:
     /// Returns true if an object was grabbed or thrown.
     bool try_grab_or_release();
 
+    /// Map a CreatureMiracle (Water, Food, Fireball) to its world MiracleKind.
+    static MiracleKind miracle_for_creature(CreatureMiracle miracle);
+
     /// Select the Titan creature species (Wolf, Lion, Ape) and apply its base stats.
     void select_creature(CreatureSpecies species);
 
     /// Cycle through creature species (Wolf -> Lion -> Ape).
     void cycle_creature(int delta = 1);
+
+    /// Attach or detach the creature leash (None, Learning, Compassion, Aggression).
+    void set_creature_leash(LeashKind leash);
+
+    /// Cycle through creature leashes (None -> Learning -> Compassion -> Aggression -> None).
+    void cycle_creature_leash(int delta = 1);
+
+    /// Teach and command the creature to perform a specific chore.
+    void command_creature_chore(CreatureHabit chore);
+
+    /// Infer a chore from world position (crops, tree, sick villager, or gate) and command it.
+    CreatureHabit command_creature_chore_at(Vec2 pos);
+
+    /// Cast a learned creature miracle (Water, Food, or Fireball) at the target position.
+    bool cast_creature_miracle(CreatureMiracle miracle, Vec2 pos);
+
+    /// Cast the creature's most appropriate learned miracle for its active leash/context.
+    bool trigger_creature_best_miracle(Vec2 pos);
 
     /// Returns true if the God Hand cursor is within reach of the creature.
     bool is_hand_over_creature() const;
@@ -136,7 +164,7 @@ public:
     /// Slap (punish) the creature for its current habit if the God Hand is over it.
     bool slap_creature();
 
-    /// Step creature reinforcement timers, habit selection, and autonomous movement.
+    /// Step creature reinforcement timers, habit selection, chores, leashes, and autonomous miracles.
     void step_creature(float dt);
 
     /// Step village needs (Food, Wood, Housing, Prayer) and Totem worship/Belief generation.
@@ -153,6 +181,9 @@ public:
 
     /// Returns the currently held object, or nullptr.
     const WorldObject* find_held_object() const;
+
+private:
+    bool apply_miracle_effects(MiracleKind kind, Vec2 origin);
 };
 
 } // namespace bw
