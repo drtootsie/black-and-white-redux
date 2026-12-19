@@ -1,5 +1,6 @@
 #pragma once
 
+#include "creature.hpp"
 #include "god_hand.hpp"
 
 #include <cstdint>
@@ -66,7 +67,7 @@ public:
 
     GodHand hand{};
     VillageState village{};
-    Vec2 creature_pos{520.0f, 420.0f};
+    Creature creature{};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
     std::vector<NeutralTown> neutral_towns;
@@ -119,6 +120,24 @@ public:
     /// Grab the nearest object within reach, or throw the currently held object.
     /// Returns true if an object was grabbed or thrown.
     bool try_grab_or_release();
+
+    /// Select the Titan creature species (Wolf, Lion, Ape) and apply its base stats.
+    void select_creature(CreatureSpecies species);
+
+    /// Cycle through creature species (Wolf -> Lion -> Ape).
+    void cycle_creature(int delta = 1);
+
+    /// Returns true if the God Hand cursor is within reach of the creature.
+    bool is_hand_over_creature() const;
+
+    /// Pet (reward) the creature for its current habit if the God Hand is over it.
+    bool pet_creature();
+
+    /// Slap (punish) the creature for its current habit if the God Hand is over it.
+    bool slap_creature();
+
+    /// Step creature reinforcement timers, habit selection, and autonomous movement.
+    void step_creature(float dt);
 
     /// Step village needs (Food, Wood, Housing, Prayer) and Totem worship/Belief generation.
     void step_village(float dt);

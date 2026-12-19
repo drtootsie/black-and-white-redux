@@ -132,6 +132,14 @@ int main(int argc, char* argv[]) {
                     world.wheel_open = false;
                     world.recording_gesture = false;
                     world.gesture_points.clear();
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_X) {
+                    world.pet_creature();
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_Y) {
+                    world.slap_creature();
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
+                    world.cycle_creature(-1);
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
+                    world.cycle_creature(1);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
                     world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
@@ -160,6 +168,10 @@ int main(int argc, char* argv[]) {
                     world.recording_gesture = false;
                     world.gesture_points.clear();
                 }
+                if (e.key.keysym.sym == SDLK_f) world.pet_creature();
+                if (e.key.keysym.sym == SDLK_g) world.slap_creature();
+                if (e.key.keysym.sym == SDLK_LEFTBRACKET) world.cycle_creature(-1);
+                if (e.key.keysym.sym == SDLK_RIGHTBRACKET) world.cycle_creature(1);
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 if (e.key.keysym.sym == SDLK_2) world.alignment = std::max(-1.0f, world.alignment - 0.2f);
             }
@@ -322,18 +334,42 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Creature
-        SDL_Rect creature{
-            static_cast<int>(world.creature_pos.x - 22),
-            static_cast<int>(world.creature_pos.y - 22),
-            44, 44};
-        SDL_SetRenderDrawColor(
-            renderer,
-            world.alignment >= 0.0f ? 250 : 220,
-            world.alignment >= 0.0f ? 204 : 38,
-            world.alignment >= 0.0f ? 21 : 38,
-            255);
+        // Creature (Wolf / Lion / Ape) with alignment & Pet/Slap feedback ring
+        int cx = static_cast<int>(world.creature.pos.x);
+        int cy = static_cast<int>(world.creature.pos.y);
+        int cr = static_cast<int>(world.creature.radius);
+        SDL_Rect creature{cx - cr, cy - cr, cr * 2, cr * 2};
+        SDL_Color cc{250, 204, 21, 255};
+        if (world.alignment < 0.0f) {
+            cc = {220, 38, 38, 255};
+        } else if (world.creature.species == bw::CreatureSpecies::Wolf) {
+            cc = {148, 163, 184, 255};
+        } else if (world.creature.species == bw::CreatureSpecies::Lion) {
+            cc = {250, 204, 21, 255};
+        } else {
+            cc = {180, 120, 72, 255};
+        }
+        SDL_SetRenderDrawColor(renderer, cc.r, cc.g, cc.b, 255);
         SDL_RenderFillRect(renderer, &creature);
+
+        // Species badge bars on creature (Wolf=speed, Lion=strength, Ape=curiosity)
+        SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+        SDL_Rect stat_bg{cx - 16, cy - cr - 10, 32, 6};
+        SDL_RenderFillRect(renderer, &stat_bg);
+        int habit_w = static_cast<int>(std::max(0.0f, world.creature.habit_weight(world.creature.current_habit) + 1.0f) * 16.0f);
+        SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
+        SDL_Rect habit_bar{cx - 16, cy - cr - 10, habit_w, 6};
+        SDL_RenderFillRect(renderer, &habit_bar);
+
+        if (world.creature.feedback_timer > 0.0f) {
+            if (world.creature.last_feedback == bw::FeedbackKind::Pet) {
+                SDL_SetRenderDrawColor(renderer, 52, 211, 153, 255);
+            } else {
+                SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+            }
+            draw_circle_outline(renderer, cx, cy, cr + 10);
+            draw_circle_outline(renderer, cx, cy, cr + 13);
+        }
 
         // Active miracle shockwaves
         for (const auto& m : world.active_miracles) {
