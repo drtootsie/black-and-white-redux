@@ -69,5 +69,16 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
             target_compile_options(test_world PRIVATE -Wall -Wextra -Wpedantic)
         endif()
         add_test(NAME world_tests COMMAND test_world)
+
+        add_executable(test_creature
+            tests/test_creature.cpp
+        )
+        target_include_directories(test_creature PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_compile_options(test_creature PRIVATE /W4)
+        else()
+            target_compile_options(test_creature PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME creature_tests COMMAND test_creature)
     endif()
 endif()

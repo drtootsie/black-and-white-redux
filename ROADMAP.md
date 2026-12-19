@@ -9,8 +9,8 @@ Inspired by *Black & White* (2001) and *Black & White 2*.
 - [x] **Influence Ring & Neutral Town Conversion:** Expand your glowing border by impressing neutral villages with miracles—or terrifying them.
 
 ## 2. Trainable Titan Creature AI
-- [ ] **Creature Selection (Wolf, Lion, Ape):** Distinct base stats for speed, strength, and curiosity.
-- [ ] **Pet (Reward) vs. Slap (Punish) Learning Loop:** Real-time reinforcement memory—creature repeats rewarded habits and avoids punished ones.
+- [x] **Creature Selection (Wolf, Lion, Ape):** Distinct base stats for speed, strength, and curiosity.
+- [x] **Pet (Reward) vs. Slap (Punish) Learning Loop:** Real-time reinforcement memory—creature repeats rewarded habits and avoids punished ones.
 - [ ] **Creature Autonomy & Chores:** Teach your creature to water crops, chop wood, heal sick villagers, or guard the village gate.
 - [ ] **Creature Leashes & Miracles:** Leash of *Learning*, *Compassion*, or *Aggression*; teach your creature to cast Water, Food, and Fireball.
 - [ ] **Rival Creature Duels:** Direct hand-to-hand & miracle battles against the rival god's Titan.

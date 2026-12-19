@@ -418,6 +418,53 @@ void test_grain_dropoff_converted_town_influence_and_radius_cap() {
     CHECK(near(world.village.influence_radius, bw::World::kMaxInfluenceRadius));
 }
 
+void test_creature_selection_and_pet_vs_slap_loop() {
+    bw::World world;
+    world.init_default_objects();
+    world.select_creature(bw::CreatureSpecies::Wolf);
+    CHECK(world.creature.species == bw::CreatureSpecies::Wolf);
+
+    // Hand too far away -> Pet/Slap fail
+    world.hand.pos = {40.0f, 40.0f};
+    CHECK(!world.is_hand_over_creature());
+    CHECK(!world.pet_creature());
+    CHECK(!world.slap_creature());
+
+    // Move hand over creature and Pet while GatherFood is active
+    world.creature.current_habit = bw::CreatureHabit::GatherFood;
+    world.hand.pos = world.creature.pos;
+    CHECK(world.is_hand_over_creature());
+    CHECK(world.pet_creature());
+    CHECK(world.pet_creature());
+    CHECK(world.creature.is_habit_favored(bw::CreatureHabit::GatherFood));
+    CHECK(world.alignment > 0.0f);
+
+    // Slap while EatVillager is active -> negative weight, knockback, and immediate habit switch
+    world.creature.current_habit = bw::CreatureHabit::EatVillager;
+    world.hand.pos = {world.creature.pos.x - 10.0f, world.creature.pos.y};
+    float align_before = world.alignment;
+    CHECK(world.slap_creature());
+    CHECK(world.creature.habit_weight(bw::CreatureHabit::EatVillager) < 0.0f);
+    CHECK(world.creature.vel.x > 50.0f);
+    CHECK(world.alignment < align_before);
+    CHECK(world.creature.current_habit != bw::CreatureHabit::EatVillager);
+
+    // Wolf moves faster than Lion toward the same target
+    bw::World wolf_world;
+    wolf_world.select_creature(bw::CreatureSpecies::Wolf);
+    wolf_world.creature.pos = {100.0f, 360.0f};
+    wolf_world.creature.current_habit = bw::CreatureHabit::WorshipTotem;
+    wolf_world.step(1.0f);
+
+    bw::World lion_world;
+    lion_world.select_creature(bw::CreatureSpecies::Lion);
+    lion_world.creature.pos = {100.0f, 360.0f};
+    lion_world.creature.current_habit = bw::CreatureHabit::WorshipTotem;
+    lion_world.step(1.0f);
+
+    CHECK(wolf_world.creature.pos.x > lion_world.creature.pos.x);
+}
+
 } // namespace
 
 int main() {
@@ -436,6 +483,7 @@ int main() {
     test_miracle_mana_cost_and_gating();
     test_miracle_world_and_villager_effects();
     test_grain_dropoff_converted_town_influence_and_radius_cap();
+    test_creature_selection_and_pet_vs_slap_loop();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

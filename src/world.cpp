@@ -81,8 +81,7 @@ void World::step(float dt) {
         god_hand::step_object_physics(obj, hand, dt, kWidth, kHeight);
     }
 
-    creature_pos.x += (hand.pos.x - 60.0f - creature_pos.x) * 1.8f * dt;
-    creature_pos.y += (hand.pos.y + 40.0f - creature_pos.y) * 1.8f * dt;
+    step_creature(dt);
 
     for (auto& m : active_miracles) {
         m.age += dt;
@@ -457,6 +456,127 @@ bool World::is_within_influence(Vec2 p) const {
         }
     }
     return false;
+}
+
+void World::select_creature(CreatureSpecies species) {
+    creature.select_species(species);
+}
+
+void World::cycle_creature(int delta) {
+    creature.cycle_species(delta);
+}
+
+bool World::is_hand_over_creature() const {
+    float dx = hand.pos.x - creature.pos.x;
+    float dy = hand.pos.y - creature.pos.y;
+    float reach = hand.grab_radius + creature.radius;
+    return dx * dx + dy * dy <= reach * reach;
+}
+
+bool World::pet_creature() {
+    if (!is_hand_over_creature()) return false;
+    creature.apply_feedback(FeedbackKind::Pet, creature.current_habit);
+    alignment = clamp_f(alignment + 0.05f, -1.0f, 1.0f);
+    return true;
+}
+
+bool World::slap_creature() {
+    if (!is_hand_over_creature()) return false;
+    creature.apply_feedback(FeedbackKind::Slap, creature.current_habit);
+    float dx = creature.pos.x - hand.pos.x;
+    float dy = creature.pos.y - hand.pos.y;
+    float dist = std::sqrt(dx * dx + dy * dy);
+    float nx = dist > 1e-3f ? dx / dist : 1.0f;
+    float ny = dist > 1e-3f ? dy / dist : 0.0f;
+    float knockback = 180.0f / std::max(0.5f, creature.stats.strength);
+    creature.vel.x += nx * knockback;
+    creature.vel.y += ny * knockback;
+    alignment = clamp_f(alignment - 0.05f, -1.0f, 1.0f);
+    creature.choose_next_habit();
+    return true;
+}
+
+void World::step_creature(float dt) {
+    if (dt <= 0.0f) return;
+
+    if (creature.feedback_timer > 0.0f) {
+        creature.feedback_timer = std::max(0.0f, creature.feedback_timer - dt);
+        if (creature.feedback_timer == 0.0f) {
+            creature.last_feedback = FeedbackKind::None;
+        }
+    }
+
+    creature.habit_timer -= dt;
+    if (creature.habit_timer <= 0.0f) {
+        creature.choose_next_habit();
+    }
+
+    auto find_nearest = [&](ObjectKind k1, ObjectKind k2) -> const WorldObject* {
+        const WorldObject* best = nullptr;
+        float best_d2 = 1e12f;
+        for (const auto& obj : objects) {
+            if (obj.held) continue;
+            if (obj.kind != k1 && obj.kind != k2) continue;
+            float dx = obj.pos.x - creature.pos.x;
+            float dy = obj.pos.y - creature.pos.y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best = &obj;
+            }
+        }
+        return best;
+    };
+
+    Vec2 target = village.totem_pos;
+    switch (creature.current_habit) {
+    case CreatureHabit::GatherFood:
+        if (const WorldObject* food = find_nearest(ObjectKind::Grain, ObjectKind::Fish)) {
+            target = food->pos;
+        }
+        break;
+    case CreatureHabit::GatherWood:
+        if (const WorldObject* tree = find_nearest(ObjectKind::Tree, ObjectKind::Tree)) {
+            target = tree->pos;
+        }
+        break;
+    case CreatureHabit::WorshipTotem:
+        target = {village.totem_pos.x - 56.0f, village.totem_pos.y + 42.0f};
+        break;
+    case CreatureHabit::ExploreWilds:
+        if (!neutral_towns.empty()) {
+            size_t idx = static_cast<size_t>(creature.habit_cycle_counter) % neutral_towns.size();
+            target = neutral_towns[idx].pos;
+        } else {
+            target = {hand.pos.x - 60.0f, hand.pos.y + 40.0f};
+        }
+        break;
+    case CreatureHabit::EatVillager:
+        if (const WorldObject* villager = find_nearest(ObjectKind::Villager, ObjectKind::Villager)) {
+            target = villager->pos;
+        }
+        break;
+    }
+
+    float dx = target.x - creature.pos.x;
+    float dy = target.y - creature.pos.y;
+    float dist = std::sqrt(dx * dx + dy * dy);
+    if (dist > 6.0f) {
+        float speed = Creature::kBaseMoveSpeed * creature.stats.speed;
+        creature.pos.x += (dx / dist) * speed * dt;
+        creature.pos.y += (dy / dist) * speed * dt;
+    }
+
+    creature.pos.x += creature.vel.x * dt;
+    creature.pos.y += creature.vel.y * dt;
+    float damp = std::exp(-6.0f * dt);
+    creature.vel.x *= damp;
+    creature.vel.y *= damp;
+    if (std::abs(creature.vel.x) < 1.0f) creature.vel.x = 0.0f;
+    if (std::abs(creature.vel.y) < 1.0f) creature.vel.y = 0.0f;
+
+    creature.pos.x = clamp_f(creature.pos.x, creature.radius, kWidth - creature.radius);
+    creature.pos.y = clamp_f(creature.pos.y, creature.radius, kHeight - creature.radius);
 }
 
 const WorldObject* World::find_nearest_grabbable() const {
