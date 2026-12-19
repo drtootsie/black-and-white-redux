@@ -45,16 +45,29 @@ else()
 endif()
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
-    enable_testing()
-    add_executable(test_world
-        tests/test_world.cpp
-        src/world.cpp
-    )
-    target_include_directories(test_world PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    if(MSVC)
-        target_compile_options(test_world PRIVATE /W4)
-    else()
-        target_compile_options(test_world PRIVATE -Wall -Wextra -Wpedantic)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(test_god_hand
+            tests/test_god_hand.cpp
+        )
+        target_include_directories(test_god_hand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_compile_options(test_god_hand PRIVATE /W4)
+        else()
+            target_compile_options(test_god_hand PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME god_hand_tests COMMAND test_god_hand)
+
+        add_executable(test_world
+            tests/test_world.cpp
+            src/world.cpp
+        )
+        target_include_directories(test_world PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_compile_options(test_world PRIVATE /W4)
+        else()
+            target_compile_options(test_world PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME world_tests COMMAND test_world)
     endif()
-    add_test(NAME world_tests COMMAND test_world)
 endif()

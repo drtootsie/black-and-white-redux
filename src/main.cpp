@@ -14,6 +14,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "god_hand.hpp"
 #include "world.hpp"
 
 #include <algorithm>
@@ -273,12 +274,14 @@ int main(int argc, char* argv[]) {
         const bw::WorldObject* hovered = world.find_nearest_grabbable();
         for (const auto& obj : world.objects) {
             int size = static_cast<int>(obj.radius * 2.0f);
-            int lift = obj.held ? 8 : 0;
-            if (obj.held) {
+            int lift = static_cast<int>(std::round(obj.z));
+            if (obj.held || obj.z > 0.5f) {
+                int shadow_shrink = std::min(static_cast<int>(obj.radius) - 2, lift / 5);
+                int shadow_size = std::max(4, size - shadow_shrink * 2);
                 SDL_Rect shadow{
-                    static_cast<int>(obj.pos.x - obj.radius),
-                    static_cast<int>(obj.pos.y - obj.radius + 6),
-                    size, size};
+                    static_cast<int>(obj.pos.x - shadow_size * 0.5f),
+                    static_cast<int>(obj.pos.y - shadow_size * 0.5f + 6),
+                    shadow_size, shadow_size};
                 SDL_SetRenderDrawColor(renderer, 10, 12, 20, 255);
                 SDL_RenderFillRect(renderer, &shadow);
             }
@@ -295,7 +298,7 @@ int main(int argc, char* argv[]) {
                 draw_circle_outline(
                     renderer,
                     static_cast<int>(obj.pos.x),
-                    static_cast<int>(obj.pos.y),
+                    static_cast<int>(obj.pos.y) - lift,
                     static_cast<int>(obj.radius + 5));
             }
         }
