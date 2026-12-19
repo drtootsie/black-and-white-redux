@@ -23,6 +23,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
 namespace {
 
+SDL_Color to_sdl_color(bw::RgbColor c, uint8_t a = 255) {
+    return {c.r, c.g, c.b, a};
+}
+
 SDL_Color color_for_object(bw::ObjectKind kind) {
     switch (kind) {
     case bw::ObjectKind::Villager: return {244, 213, 141, 255};
@@ -156,7 +160,9 @@ int main(int argc, char* argv[]) {
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_X) {
                     world.pet_creature();
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_Y) {
-                    world.slap_creature();
+                    if (!world.slap_rival()) {
+                        world.slap_creature();
+                    }
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
                     world.cycle_creature(-1);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
@@ -194,7 +200,12 @@ int main(int argc, char* argv[]) {
                     world.gesture_points.clear();
                 }
                 if (e.key.keysym.sym == SDLK_f) world.pet_creature();
-                if (e.key.keysym.sym == SDLK_g) world.slap_creature();
+                if (e.key.keysym.sym == SDLK_g) {
+                    if (!world.slap_rival()) {
+                        world.slap_creature();
+                    }
+                }
+                if (e.key.keysym.sym == SDLK_j) world.engage_duel();
                 if (e.key.keysym.sym == SDLK_l) world.cycle_creature_leash(1);
                 if (e.key.keysym.sym == SDLK_c) world.command_creature_chore_at(world.hand.pos);
                 if (e.key.keysym.sym == SDLK_m) world.trigger_creature_best_miracle(world.hand.pos);
@@ -260,15 +271,18 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 18, 21, 33, 255);
         SDL_RenderClear(renderer);
 
-        // Village square + alignment-colored influence border
+        const bw::AlignmentMorph morph = world.current_alignment_morph();
+        const bw::AlignmentMorph rival_morph = world.rival_alignment_morph();
+
+        // Village square + alignment-morphed influence border
         SDL_Rect village{440, 220, 400, 280};
         SDL_SetRenderDrawColor(renderer, 30, 58, 48, 255);
         SDL_RenderFillRect(renderer, &village);
         SDL_SetRenderDrawColor(
             renderer,
-            world.alignment >= 0.0f ? 56 : 239,
-            world.alignment >= 0.0f ? 189 : 68,
-            world.alignment >= 0.0f ? 248 : 68,
+            morph.hand_primary.r,
+            morph.hand_primary.g,
+            morph.hand_primary.b,
             255);
         SDL_RenderDrawRect(renderer, &village);
 
@@ -299,18 +313,49 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, gate_col.r, gate_col.g, gate_col.b, 255);
         SDL_RenderFillRect(renderer, &gate_bar_fill);
 
-        // Glowing Influence Ring around player's Totem
+        // Glowing Influence Ring around player's Totem (morphed with alignment)
         int tx = static_cast<int>(world.village.totem_pos.x);
         int ty = static_cast<int>(world.village.totem_pos.y);
         int inf_r = static_cast<int>(world.village.influence_radius);
         SDL_SetRenderDrawColor(
             renderer,
-            world.alignment >= 0.0f ? 56 : 239,
-            world.alignment >= 0.0f ? 189 : 68,
-            world.alignment >= 0.0f ? 248 : 68,
+            morph.hand_primary.r,
+            morph.hand_primary.g,
+            morph.hand_primary.b,
             255);
         draw_circle_outline(renderer, tx, ty, inf_r);
         draw_circle_outline(renderer, tx, ty, inf_r + 2);
+
+        // Alignment-Morphed Village Temple (gold/cyan radiant sanctuary vs crimson/obsidian citadel)
+        int tpx = static_cast<int>(world.village.temple_pos.x);
+        int tpy = static_cast<int>(world.village.temple_pos.y);
+        int spire_h = static_cast<int>(16.0f * morph.temple_spire_scale);
+        SDL_Rect temple_base{tpx - 22, tpy - 10, 44, 24};
+        SDL_SetRenderDrawColor(renderer, morph.temple_primary.r, morph.temple_primary.g, morph.temple_primary.b, 255);
+        SDL_RenderFillRect(renderer, &temple_base);
+        SDL_Rect temple_spire{tpx - 10, tpy - 10 - spire_h, 20, spire_h};
+        SDL_SetRenderDrawColor(renderer, morph.temple_accent.r, morph.temple_accent.g, morph.temple_accent.b, 255);
+        SDL_RenderFillRect(renderer, &temple_spire);
+        if (morph.halo_intensity > 0.20f) {
+            SDL_SetRenderDrawColor(renderer, morph.temple_accent.r, morph.temple_accent.g, morph.temple_accent.b, 255);
+            draw_circle_outline(renderer, tpx, tpy - 14 - spire_h, 10);
+            SDL_SetRenderDrawColor(renderer, morph.temple_primary.r, morph.temple_primary.g, morph.temple_primary.b, 255);
+            draw_circle_outline(renderer, tpx, tpy, 30);
+        } else if (morph.horn_intensity > 0.20f) {
+            SDL_SetRenderDrawColor(renderer, morph.temple_accent.r, morph.temple_accent.g, morph.temple_accent.b, 255);
+            SDL_RenderDrawLine(renderer, tpx - 18, tpy - 10, tpx - 26, tpy - 22 - spire_h / 2);
+            SDL_RenderDrawLine(renderer, tpx + 18, tpy - 10, tpx + 26, tpy - 22 - spire_h / 2);
+            draw_circle_outline(renderer, tpx, tpy, 30);
+        }
+
+        // Rival Shrine Outpost
+        int rsx = static_cast<int>(world.rival_shrine_pos.x);
+        int rsy = static_cast<int>(world.rival_shrine_pos.y);
+        SDL_SetRenderDrawColor(renderer, rival_morph.temple_primary.r, rival_morph.temple_primary.g, rival_morph.temple_primary.b, 255);
+        SDL_Rect rival_shrine{rsx - 18, rsy - 12, 36, 24};
+        SDL_RenderFillRect(renderer, &rival_shrine);
+        SDL_SetRenderDrawColor(renderer, rival_morph.temple_accent.r, rival_morph.temple_accent.g, rival_morph.temple_accent.b, 255);
+        draw_circle_outline(renderer, rsx, rsy, 32);
 
         // Neutral / Converted Towns
         for (const auto& town : world.neutral_towns) {
@@ -356,9 +401,9 @@ int main(int argc, char* argv[]) {
         SDL_Rect totem_cap{tx - 6, ty - 22, 12, 8};
         SDL_SetRenderDrawColor(
             renderer,
-            world.alignment >= 0.0f ? 56 : 239,
-            world.alignment >= 0.0f ? 189 : 68,
-            world.alignment >= 0.0f ? 248 : 68,
+            morph.temple_accent.r,
+            morph.temple_accent.g,
+            morph.temple_accent.b,
             255);
         SDL_RenderFillRect(renderer, &totem_cap);
 
@@ -418,18 +463,31 @@ int main(int argc, char* argv[]) {
         }
 
         SDL_Rect creature{cx - cr, cy - cr, cr * 2, cr * 2};
-        SDL_Color cc{250, 204, 21, 255};
-        if (world.alignment < 0.0f) {
-            cc = {220, 38, 38, 255};
-        } else if (world.creature.species == bw::CreatureSpecies::Wolf) {
-            cc = {148, 163, 184, 255};
-        } else if (world.creature.species == bw::CreatureSpecies::Lion) {
-            cc = {250, 204, 21, 255};
-        } else {
-            cc = {180, 120, 72, 255};
+        SDL_Color cc = to_sdl_color(morph.creature_body);
+        if (world.creature.hit_flash_timer > 0.0f) {
+            cc = {255, 255, 255, 255};
         }
         SDL_SetRenderDrawColor(renderer, cc.r, cc.g, cc.b, 255);
         SDL_RenderFillRect(renderer, &creature);
+        SDL_SetRenderDrawColor(renderer, morph.creature_aura.r, morph.creature_aura.g, morph.creature_aura.b, 255);
+        SDL_RenderDrawRect(renderer, &creature);
+        if (morph.halo_intensity > 0.25f) {
+            draw_circle_outline(renderer, cx, cy - cr - 6, 8);
+        } else if (morph.horn_intensity > 0.25f) {
+            SDL_RenderDrawLine(renderer, cx - 10, cy - cr, cx - 16, cy - cr - 12);
+            SDL_RenderDrawLine(renderer, cx + 10, cy - cr, cx + 16, cy - cr - 12);
+        }
+
+        // Creature HP bar (visible during duels or when injured)
+        if (world.duel.active || world.creature.hp < world.creature.max_hp) {
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+            SDL_Rect hp_bg{cx - 20, cy + cr + 4, 40, 6};
+            SDL_RenderFillRect(renderer, &hp_bg);
+            int hp_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.creature.hp / world.creature.max_hp)) * 40.0f);
+            SDL_SetRenderDrawColor(renderer, 52, 211, 153, 255);
+            SDL_Rect hp_fill{cx - 20, cy + cr + 4, hp_w, 6};
+            SDL_RenderFillRect(renderer, &hp_fill);
+        }
 
         // Habit reinforcement bar + learned creature miracle pips (Water, Food, Fireball)
         SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
@@ -464,6 +522,43 @@ int main(int argc, char* argv[]) {
             }
             draw_circle_outline(renderer, cx, cy, cr + 10);
             draw_circle_outline(renderer, cx, cy, cr + 13);
+        }
+
+        // Rival Titan (when active / not defeated) + Duel Clash Ring
+        if (!world.rival.defeated) {
+            int rx = static_cast<int>(world.rival.pos.x);
+            int ry = static_cast<int>(world.rival.pos.y);
+            int rr = static_cast<int>(world.rival.radius);
+            SDL_Rect rival_rect{rx - rr, ry - rr, rr * 2, rr * 2};
+            SDL_Color r_col = (world.rival.hit_flash_timer > 0.0f)
+                ? SDL_Color{255, 255, 255, 255}
+                : to_sdl_color(rival_morph.creature_body);
+            SDL_SetRenderDrawColor(renderer, r_col.r, r_col.g, r_col.b, 255);
+            SDL_RenderFillRect(renderer, &rival_rect);
+            SDL_SetRenderDrawColor(renderer, rival_morph.creature_aura.r, rival_morph.creature_aura.g, rival_morph.creature_aura.b, 255);
+            SDL_RenderDrawRect(renderer, &rival_rect);
+            if (rival_morph.horn_intensity > 0.25f) {
+                SDL_RenderDrawLine(renderer, rx - 10, ry - rr, rx - 16, ry - rr - 12);
+                SDL_RenderDrawLine(renderer, rx + 10, ry - rr, rx + 16, ry - rr - 12);
+            } else if (rival_morph.halo_intensity > 0.25f) {
+                draw_circle_outline(renderer, rx, ry - rr - 6, 8);
+            }
+            if (world.duel.active) {
+                draw_circle_outline(renderer, rx, ry, rr + 6);
+            }
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+            SDL_Rect rhp_bg{rx - 20, ry - rr - 10, 40, 6};
+            SDL_RenderFillRect(renderer, &rhp_bg);
+            int rhp_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.rival.hp / world.rival.max_hp)) * 40.0f);
+            SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+            SDL_Rect rhp_fill{rx - 20, ry - rr - 10, rhp_w, 6};
+            SDL_RenderFillRect(renderer, &rhp_fill);
+        }
+
+        if (world.duel.clash_timer > 0.0f) {
+            int clash_r = static_cast<int>((0.35f - world.duel.clash_timer) * 180.0f) + 14;
+            SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
+            draw_circle_outline(renderer, static_cast<int>(world.duel.clash_pos.x), static_cast<int>(world.duel.clash_pos.y), clash_r);
         }
 
         // Active miracle shockwaves
@@ -523,11 +618,18 @@ int main(int argc, char* argv[]) {
         }
         SDL_SetRenderDrawColor(
             renderer,
-            world.alignment >= 0.0f ? 186 : 248,
-            world.alignment >= 0.0f ? 230 : 113,
-            world.alignment >= 0.0f ? 253 : 113,
+            morph.hand_primary.r,
+            morph.hand_primary.g,
+            morph.hand_primary.b,
             255);
         draw_circle_outline(renderer, hx, hy, static_cast<int>(world.hand.grab_radius));
+        SDL_SetRenderDrawColor(
+            renderer,
+            morph.hand_accent.r,
+            morph.hand_accent.g,
+            morph.hand_accent.b,
+            255);
+        draw_circle_outline(renderer, hx, hy, static_cast<int>(world.hand.grab_radius) - 4);
         SDL_Rect hand_rect{hx - 10, hy - 10, 20, 20};
         if (world.hand.held_id != -1) {
             SDL_RenderFillRect(renderer, &hand_rect);
@@ -535,7 +637,7 @@ int main(int argc, char* argv[]) {
             SDL_RenderDrawRect(renderer, &hand_rect);
         }
 
-        // Village Needs & Belief/Mana HUD (Food, Wood, Housing, Prayer, Mana)
+        // Village Needs, Belief/Mana & Alignment HUD
         struct NeedBar { float value; SDL_Color color; };
         const NeedBar bars[] = {
             {world.village.food,    {234, 179, 8, 255}},
@@ -544,7 +646,7 @@ int main(int argc, char* argv[]) {
             {world.village.prayer,  {192, 132, 252, 255}},
             {world.village.mana,    {56, 189, 248, 255}},
         };
-        SDL_Rect hud_bg{16, 16, 156, 94};
+        SDL_Rect hud_bg{16, 16, 156, 112};
         SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
         SDL_RenderFillRect(renderer, &hud_bg);
         SDL_SetRenderDrawColor(renderer, 71, 85, 105, 255);
@@ -561,6 +663,48 @@ int main(int argc, char* argv[]) {
             SDL_Rect fill{40, y + 2, fill_w, 8};
             SDL_SetRenderDrawColor(renderer, bars[i].color.r, bars[i].color.g, bars[i].color.b, 255);
             SDL_RenderFillRect(renderer, &fill);
+        }
+        // Alignment gauge (-1.0 crimson/obsidian .. +1.0 gold/cyan)
+        {
+            int ay = 106;
+            SDL_Rect a_icon{24, ay + 1, 10, 10};
+            SDL_SetRenderDrawColor(renderer, morph.hand_primary.r, morph.hand_primary.g, morph.hand_primary.b, 255);
+            SDL_RenderFillRect(renderer, &a_icon);
+            SDL_Rect a_track{40, ay + 2, 120, 8};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &a_track);
+            int marker_x = 40 + static_cast<int>((world.alignment + 1.0f) * 0.5f * 114.0f);
+            SDL_Rect marker{marker_x, ay, 6, 12};
+            SDL_SetRenderDrawColor(renderer, morph.hand_accent.r, morph.hand_accent.g, morph.hand_accent.b, 255);
+            SDL_RenderFillRect(renderer, &marker);
+        }
+
+        // Top-Center Duel Banner when Titan Duel is active or recently concluded
+        if (world.duel.active || world.duel.outcome_banner_timer > 0.0f) {
+            SDL_Rect duel_bg{460, 16, 360, 36};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 230);
+            SDL_RenderFillRect(renderer, &duel_bg);
+            SDL_Color border = world.duel.active
+                ? SDL_Color{250, 204, 21, 255}
+                : (world.duel.last_outcome == bw::DuelOutcome::PlayerVictory
+                    ? SDL_Color{56, 225, 255, 255}
+                    : SDL_Color{239, 68, 68, 255});
+            SDL_SetRenderDrawColor(renderer, border.r, border.g, border.b, 255);
+            SDL_RenderDrawRect(renderer, &duel_bg);
+
+            int p_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.creature.hp / world.creature.max_hp)) * 140.0f);
+            int r_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.rival.hp / world.rival.max_hp)) * 140.0f);
+            SDL_Rect p_track{476, 28, 140, 12};
+            SDL_Rect r_track{664, 28, 140, 12};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &p_track);
+            SDL_RenderFillRect(renderer, &r_track);
+            SDL_Rect p_fill{476, 28, p_w, 12};
+            SDL_SetRenderDrawColor(renderer, morph.hand_primary.r, morph.hand_primary.g, morph.hand_primary.b, 255);
+            SDL_RenderFillRect(renderer, &p_fill);
+            SDL_Rect r_fill{664 + (140 - r_w), 28, r_w, 12};
+            SDL_SetRenderDrawColor(renderer, rival_morph.creature_aura.r, rival_morph.creature_aura.g, rival_morph.creature_aura.b, 255);
+            SDL_RenderFillRect(renderer, &r_fill);
         }
 
         SDL_RenderPresent(renderer);

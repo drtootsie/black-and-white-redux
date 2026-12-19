@@ -46,6 +46,12 @@ void World::init_default_objects() {
     neutral_towns.clear();
     village.influence_radius = kBaseInfluenceRadius;
     next_object_id = 1;
+    creature.hp = creature.max_hp;
+    creature.attack_cooldown = 0.0f;
+    creature.hit_flash_timer = 0.0f;
+    rival = RivalCreature{};
+    rival.pos = rival_shrine_pos;
+    duel = DuelState{};
     auto add = [&](ObjectKind kind, float x, float y, float radius, float mass) {
         objects.push_back(WorldObject{next_object_id++, kind, {x, y}, {0.0f, 0.0f}, radius, mass, false});
     };
@@ -96,9 +102,26 @@ void World::step(float dt) {
 
     for (auto& obj : objects) {
         god_hand::step_object_physics(obj, hand, dt, kWidth, kHeight);
+        if (!obj.held && !rival.defeated) {
+            float speed_sq = obj.vel.x * obj.vel.x + obj.vel.y * obj.vel.y;
+            float hit_r = obj.radius + rival.radius;
+            if (speed_sq > 120.0f * 120.0f &&
+                dist_between(obj.pos, rival.pos) <= hit_r) {
+                float dmg = clamp_f(10.0f * obj.mass, 6.0f, 22.0f);
+                rival.take_damage(dmg);
+                rival.vel.x += obj.vel.x * 0.45f;
+                rival.vel.y += obj.vel.y * 0.45f;
+                obj.vel.x = -obj.vel.x * 0.4f;
+                obj.vel.y = -obj.vel.y * 0.4f;
+                duel.clash_timer = 0.30f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+            }
+        }
     }
 
     step_creature(dt);
+    step_duel(dt);
 
     for (auto& m : active_miracles) {
         m.age += dt;
@@ -361,6 +384,9 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
             {clamp_f(px - 14.0f, 12.0f, kWidth - 12.0f), py}, {0.0f, 0.0f}, 10.0f, 0.6f, false});
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Grain,
             {clamp_f(px + 14.0f, 12.0f, kWidth - 12.0f), py}, {0.0f, 0.0f}, 10.0f, 0.6f, false});
+        if (dist_between(origin, creature.pos) <= 130.0f) {
+            creature.heal(14.0f);
+        }
         break;
     case MiracleKind::RainCloud:
         alignment = clamp_f(alignment + 0.15f, -1.0f, 1.0f);
@@ -376,6 +402,9 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         if (dist_between(origin, village.crop_field_pos) <= 140.0f) {
             village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
+        }
+        if (dist_between(origin, creature.pos) <= 130.0f) {
+            creature.heal(8.0f);
         }
         break;
     case MiracleKind::Fireball: {
@@ -396,6 +425,23 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
                 obj.vz += (140.0f * falloff) / std::max(0.6f, obj.mass);
             }
         }
+        if (!rival.defeated) {
+            float dx = rival.pos.x - px;
+            float dy = rival.pos.y - py;
+            float d = std::sqrt(dx * dx + dy * dy);
+            if (d < kBlastRadius) {
+                float falloff = 1.0f - (d / kBlastRadius);
+                float nx = d > 1e-3f ? dx / d : 1.0f;
+                float ny = d > 1e-3f ? dy / d : 0.0f;
+                rival.take_damage(26.0f * std::max(0.25f, falloff));
+                rival.vel.x += nx * 240.0f * falloff;
+                rival.vel.y += ny * 240.0f * falloff;
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+        }
         break;
     }
     case MiracleKind::HealWave: {
@@ -411,6 +457,9 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
                     obj.sick = false;
                 }
             }
+        }
+        if (dist_between(origin, creature.pos) <= kHealRadius) {
+            creature.heal(28.0f);
         }
         break;
     }
@@ -543,6 +592,11 @@ void World::command_creature_chore(CreatureHabit chore) {
 
 CreatureHabit World::command_creature_chore_at(Vec2 pos) {
     // Prefer context-sensitive chore matching whatever is under the God Hand
+    if (!rival.defeated && dist_between(pos, rival.pos) <= 95.0f) {
+        engage_duel();
+        command_creature_chore(CreatureHabit::GuardGate);
+        return CreatureHabit::GuardGate;
+    }
     for (const auto& obj : objects) {
         if (obj.kind == ObjectKind::Villager && obj.sick && dist_between(pos, obj.pos) <= 90.0f) {
             command_creature_chore(CreatureHabit::HealVillager);
@@ -606,6 +660,16 @@ bool World::cast_creature_miracle(CreatureMiracle miracle, Vec2 pos) {
 }
 
 bool World::trigger_creature_best_miracle(Vec2 pos) {
+    if (duel.active && !rival.defeated) {
+        if (creature.knows_miracle(CreatureMiracle::Fireball) &&
+            cast_creature_miracle(CreatureMiracle::Fireball, rival.pos)) {
+            return true;
+        }
+        if (creature.hp < 70.0f) {
+            if (cast_creature_miracle(CreatureMiracle::Food, creature.pos)) return true;
+            if (cast_creature_miracle(CreatureMiracle::Water, creature.pos)) return true;
+        }
+    }
     if (creature.leash == LeashKind::Aggression) {
         if (cast_creature_miracle(CreatureMiracle::Fireball, pos)) return true;
     } else if (creature.current_habit == CreatureHabit::WaterCrops) {
@@ -632,6 +696,9 @@ bool World::is_hand_over_creature() const {
 bool World::pet_creature() {
     if (!is_hand_over_creature()) return false;
     creature.apply_feedback(FeedbackKind::Pet, creature.current_habit);
+    if (duel.active || creature.hp < creature.max_hp) {
+        creature.heal(8.0f);
+    }
     alignment = clamp_f(alignment + 0.05f, -1.0f, 1.0f);
     return true;
 }
@@ -652,6 +719,47 @@ bool World::slap_creature() {
     return true;
 }
 
+AlignmentMorph World::current_alignment_morph() const {
+    return compute_alignment_morph(alignment, creature.species);
+}
+
+AlignmentMorph World::rival_alignment_morph() const {
+    return compute_alignment_morph(rival.alignment, rival.species);
+}
+
+bool World::is_hand_over_rival() const {
+    if (rival.defeated) return false;
+    float dx = hand.pos.x - rival.pos.x;
+    float dy = hand.pos.y - rival.pos.y;
+    float reach = hand.grab_radius + rival.radius;
+    return dx * dx + dy * dy <= reach * reach;
+}
+
+bool World::engage_duel() {
+    if (rival.defeated) return false;
+    duel.active = true;
+    return true;
+}
+
+bool World::slap_rival() {
+    if (!is_hand_over_rival()) return false;
+    rival.take_damage(10.0f);
+    float dx = rival.pos.x - hand.pos.x;
+    float dy = rival.pos.y - hand.pos.y;
+    float dist = std::sqrt(dx * dx + dy * dy);
+    float nx = dist > 1e-3f ? dx / dist : 1.0f;
+    float ny = dist > 1e-3f ? dy / dist : 0.0f;
+    float knockback = 210.0f / std::max(0.5f, rival.stats.strength);
+    rival.vel.x += nx * knockback;
+    rival.vel.y += ny * knockback;
+    alignment = clamp_f(alignment - 0.04f, -1.0f, 1.0f);
+    duel.clash_timer = 0.30f;
+    duel.clash_pos = rival.pos;
+    engage_duel();
+    resolve_duel_outcome();
+    return true;
+}
+
 void World::step_creature(float dt) {
     if (dt <= 0.0f) return;
 
@@ -664,6 +772,8 @@ void World::step_creature(float dt) {
 
     creature.chore_cooldown = std::max(0.0f, creature.chore_cooldown - dt);
     creature.miracle_cooldown = std::max(0.0f, creature.miracle_cooldown - dt);
+    creature.attack_cooldown = std::max(0.0f, creature.attack_cooldown - dt);
+    creature.hit_flash_timer = std::max(0.0f, creature.hit_flash_timer - dt);
 
     auto find_nearest = [&](ObjectKind k1, ObjectKind k2) -> const WorldObject* {
         const WorldObject* best = nullptr;
@@ -787,7 +897,13 @@ void World::step_creature(float dt) {
     }
 
     // Leash tether pulling when hand leads the creature away
-    if (creature.leash == LeashKind::Learning && !hand_guiding_station &&
+    if (duel.active && !rival.defeated) {
+        target = rival.pos;
+        if (creature.leash == LeashKind::Learning &&
+            dist_between(creature.pos, hand.pos) > kLeashTetherDistance * 1.5f) {
+            target = hand.pos;
+        }
+    } else if (creature.leash == LeashKind::Learning && !hand_guiding_station &&
         dist_between(creature.pos, hand.pos) > kLeashTetherDistance) {
         target = hand.pos;
     } else if (creature.leash == LeashKind::Aggression && !is_within_influence(hand.pos) &&
@@ -887,6 +1003,16 @@ void World::step_creature(float dt) {
             }
         }
         break;
+    case CreatureHabit::EatVillager:
+        if (creature.chore_cooldown <= 0.0f) {
+            if (const WorldObject* v = find_nearest(ObjectKind::Villager, ObjectKind::Villager)) {
+                if (dist_between(creature.pos, v->pos) <= kChoreInteractRadius) {
+                    alignment = clamp_f(alignment - 0.06f, -1.0f, 1.0f);
+                    creature.chore_cooldown = Creature::kChoreCooldown;
+                }
+            }
+        }
+        break;
     default:
         break;
     }
@@ -936,6 +1062,171 @@ void World::step_creature(float dt) {
 
     creature.pos.x = clamp_f(creature.pos.x, creature.radius, kWidth - creature.radius);
     creature.pos.y = clamp_f(creature.pos.y, creature.radius, kHeight - creature.radius);
+}
+
+void World::resolve_duel_outcome() {
+    if (!rival.defeated && rival.hp <= 0.0f) {
+        rival.defeated = true;
+        duel.active = false;
+        ++duel.duels_won;
+        ++creature.duel_wins;
+        duel.last_outcome = DuelOutcome::PlayerVictory;
+        duel.outcome_banner_timer = 4.0f;
+        duel.rival_respawn_timer = kRivalRespawnDelay;
+        creature.heal(creature.max_hp);
+        village.mana = clamp_f(village.mana + 20.0f, 0.0f, 100.0f);
+        village.influence_radius = clamp_f(
+            village.influence_radius + 40.0f,
+            kBaseInfluenceRadius,
+            kMaxInfluenceRadius);
+        for (auto& town : neutral_towns) {
+            if (town.converted) continue;
+            town.belief = clamp_f(town.belief + 20.0f, 0.0f, 100.0f);
+            try_convert_town(town, village);
+        }
+    } else if (duel.active && creature.hp <= 0.0f) {
+        duel.active = false;
+        ++duel.duels_lost;
+        duel.last_outcome = DuelOutcome::RivalVictory;
+        duel.outcome_banner_timer = 4.0f;
+        duel.rival_respawn_timer = 5.0f;
+        creature.hp = creature.max_hp * 0.5f;
+        creature.pos = {
+            clamp_f(village.totem_pos.x - 40.0f, creature.radius, kWidth - creature.radius),
+            clamp_f(village.totem_pos.y + 40.0f, creature.radius, kHeight - creature.radius),
+        };
+        creature.vel = {0.0f, 0.0f};
+        rival.pos = rival_shrine_pos;
+        rival.vel = {0.0f, 0.0f};
+        rival.heal(rival.max_hp * 0.35f);
+        village.influence_radius = clamp_f(
+            village.influence_radius - 15.0f,
+            kBaseInfluenceRadius,
+            kMaxInfluenceRadius);
+    }
+}
+
+void World::step_duel(float dt) {
+    if (dt <= 0.0f) return;
+
+    duel.clash_timer = std::max(0.0f, duel.clash_timer - dt);
+    duel.outcome_banner_timer = std::max(0.0f, duel.outcome_banner_timer - dt);
+    rival.hit_flash_timer = std::max(0.0f, rival.hit_flash_timer - dt);
+    rival.attack_cooldown = std::max(0.0f, rival.attack_cooldown - dt);
+    rival.miracle_cooldown = std::max(0.0f, rival.miracle_cooldown - dt);
+
+    if (rival.defeated) {
+        duel.rival_respawn_timer = std::max(0.0f, duel.rival_respawn_timer - dt);
+        if (duel.rival_respawn_timer <= 0.0f) {
+            int next_idx = (static_cast<int>(rival.species) + 1) % 3;
+            rival.select_species(static_cast<CreatureSpecies>(next_idx));
+            rival.pos = rival_shrine_pos;
+            rival.vel = {0.0f, 0.0f};
+            rival.hp = rival.max_hp;
+            rival.defeated = false;
+            rival.attack_cooldown = 0.0f;
+            rival.miracle_cooldown = 2.5f;
+            rival.alignment = (alignment >= 0.0f) ? -0.75f : 0.75f;
+        }
+        return;
+    }
+
+    float dist = dist_between(creature.pos, rival.pos);
+    if (!duel.active) {
+        float engage_dist = (creature.leash == LeashKind::Aggression) ? 260.0f : kDuelEngageRadius;
+        if (dist <= engage_dist) {
+            engage_duel();
+        }
+    }
+
+    if (duel.active) {
+        float melee_reach = creature.radius + rival.radius + kDuelMeleePadding;
+        if (dist > melee_reach) {
+            float dx = creature.pos.x - rival.pos.x;
+            float dy = creature.pos.y - rival.pos.y;
+            float r_speed = Creature::kBaseMoveSpeed * rival.stats.speed * 0.92f;
+            float step_dist = std::min(dist - melee_reach * 0.85f, r_speed * dt);
+            if (dist > 1e-3f && step_dist > 0.0f) {
+                rival.pos.x += (dx / dist) * step_dist;
+                rival.pos.y += (dy / dist) * step_dist;
+            }
+        } else {
+            float dx = rival.pos.x - creature.pos.x;
+            float dy = rival.pos.y - creature.pos.y;
+            float nx = dist > 1e-3f ? dx / dist : 1.0f;
+            float ny = dist > 1e-3f ? dy / dist : 0.0f;
+            Vec2 midpoint{
+                (creature.pos.x + rival.pos.x) * 0.5f,
+                (creature.pos.y + rival.pos.y) * 0.5f,
+            };
+
+            if (creature.attack_cooldown <= 0.0f) {
+                rival.take_damage(creature.melee_damage());
+                rival.vel.x += nx * 130.0f;
+                rival.vel.y += ny * 130.0f;
+                creature.attack_cooldown = creature.attack_interval();
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = midpoint;
+            }
+
+            if (!rival.defeated && rival.hp > 0.0f && rival.attack_cooldown <= 0.0f) {
+                float dmg = rival.melee_damage();
+                if (village.gate_guarded && village.gate_defense > 10.0f) {
+                    dmg *= 0.75f;
+                }
+                creature.take_damage(dmg);
+                creature.vel.x -= nx * 130.0f;
+                creature.vel.y -= ny * 130.0f;
+                rival.attack_cooldown = rival.attack_interval();
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = midpoint;
+            }
+        }
+
+        // Autonomous miracle exchange during duels
+        if (creature.miracle_cooldown <= 0.0f && rival.hp > 0.0f) {
+            if (creature.knows_miracle(CreatureMiracle::Fireball)) {
+                cast_creature_miracle(CreatureMiracle::Fireball, rival.pos);
+            } else if (creature.hp < 65.0f && creature.knows_miracle(CreatureMiracle::Food)) {
+                cast_creature_miracle(CreatureMiracle::Food, creature.pos);
+            } else if (creature.hp < 65.0f && creature.knows_miracle(CreatureMiracle::Water)) {
+                cast_creature_miracle(CreatureMiracle::Water, creature.pos);
+            }
+        }
+
+        if (rival.hp > 0.0f && rival.miracle_cooldown <= 0.0f) {
+            if (rival.hp < 40.0f) {
+                rival.heal(16.0f);
+                active_miracles.push_back(ActiveMiracle{
+                    MiracleKind::HealWave, rival.pos, 12.0f, 110.0f, 0.0f, 0.65f});
+                rival.miracle_cooldown = 7.5f;
+            } else if (dist <= 260.0f) {
+                creature.take_damage(14.0f);
+                float dx = creature.pos.x - rival.pos.x;
+                float dy = creature.pos.y - rival.pos.y;
+                float d = std::sqrt(dx * dx + dy * dy);
+                float nx = d > 1e-3f ? dx / d : -1.0f;
+                float ny = d > 1e-3f ? dy / d : 0.0f;
+                creature.vel.x += nx * 160.0f;
+                creature.vel.y += ny * 160.0f;
+                active_miracles.push_back(ActiveMiracle{
+                    MiracleKind::Fireball, creature.pos, 12.0f, 120.0f, 0.0f, 0.65f});
+                rival.miracle_cooldown = 6.5f;
+            }
+        }
+    }
+
+    rival.pos.x += rival.vel.x * dt;
+    rival.pos.y += rival.vel.y * dt;
+    float r_damp = std::exp(-6.0f * dt);
+    rival.vel.x *= r_damp;
+    rival.vel.y *= r_damp;
+    if (std::abs(rival.vel.x) < 1.0f) rival.vel.x = 0.0f;
+    if (std::abs(rival.vel.y) < 1.0f) rival.vel.y = 0.0f;
+    rival.pos.x = clamp_f(rival.pos.x, rival.radius, kWidth - rival.radius);
+    rival.pos.y = clamp_f(rival.pos.y, rival.radius, kHeight - rival.radius);
+
+    resolve_duel_outcome();
 }
 
 const WorldObject* World::find_nearest_grabbable() const {

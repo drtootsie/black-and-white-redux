@@ -34,6 +34,7 @@ struct ActiveMiracle {
 
 struct VillageState {
     Vec2 totem_pos{640.0f, 360.0f};
+    Vec2 temple_pos{755.0f, 295.0f};
     Vec2 gate_pos{640.0f, 220.0f};
     Vec2 crop_field_pos{620.0f, 545.0f};
     float food = 50.0f;
@@ -46,6 +47,61 @@ struct VillageState {
     float influence_radius = 220.0f;
     bool gate_guarded = false;
     float gate_defense = 0.0f; // 0..100; rises while creature guards the village gate
+};
+
+enum class DuelOutcome {
+    None,
+    PlayerVictory,
+    RivalVictory,
+};
+
+struct RivalCreature {
+    CreatureSpecies species = CreatureSpecies::Lion;
+    CreatureStats stats = Creature::base_stats_for(CreatureSpecies::Lion);
+    Vec2 pos{1060.0f, 600.0f};
+    Vec2 vel{0.0f, 0.0f};
+    float radius = 23.0f;
+    float hp = 100.0f;
+    float max_hp = 100.0f;
+    float alignment = -0.75f;
+    float attack_cooldown = 0.0f;
+    float miracle_cooldown = 2.5f;
+    float hit_flash_timer = 0.0f;
+    bool defeated = false;
+
+    float melee_damage() const {
+        return 11.0f * stats.strength;
+    }
+
+    float attack_interval() const {
+        return 1.05f / std::max(0.6f, stats.speed);
+    }
+
+    void select_species(CreatureSpecies s) {
+        species = s;
+        stats = Creature::base_stats_for(s);
+    }
+
+    void heal(float amount) {
+        hp = std::min(max_hp, hp + std::max(0.0f, amount));
+    }
+
+    bool take_damage(float amount) {
+        hp = std::max(0.0f, hp - std::max(0.0f, amount));
+        hit_flash_timer = 0.35f;
+        return hp <= 0.0f;
+    }
+};
+
+struct DuelState {
+    bool active = false;
+    int duels_won = 0;
+    int duels_lost = 0;
+    float clash_timer = 0.0f;
+    Vec2 clash_pos{};
+    float rival_respawn_timer = 0.0f;
+    DuelOutcome last_outcome = DuelOutcome::None;
+    float outcome_banner_timer = 0.0f;
 };
 
 struct NeutralTown {
@@ -71,10 +127,16 @@ public:
     static constexpr float kCreatureObserveRadius = 320.0f;
     static constexpr float kChoreInteractRadius = 46.0f;
     static constexpr float kLeashTetherDistance = 120.0f;
+    static constexpr float kDuelEngageRadius = 150.0f;
+    static constexpr float kDuelMeleePadding = 18.0f;
+    static constexpr float kRivalRespawnDelay = 10.0f;
 
     GodHand hand{};
     VillageState village{};
     Creature creature{};
+    RivalCreature rival{};
+    DuelState duel{};
+    Vec2 rival_shrine_pos{1060.0f, 600.0f};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
     std::vector<NeutralTown> neutral_towns;
@@ -164,8 +226,26 @@ public:
     /// Slap (punish) the creature for its current habit if the God Hand is over it.
     bool slap_creature();
 
+    /// Compute alignment-morphed colors & visual cues for the player's Hand, Temple, and Creature.
+    AlignmentMorph current_alignment_morph() const;
+
+    /// Compute alignment-morphed colors & visual cues for the rival Titan.
+    AlignmentMorph rival_alignment_morph() const;
+
+    /// Returns true if the God Hand cursor is within reach of the rival Titan.
+    bool is_hand_over_rival() const;
+
+    /// Engage a direct hand-to-hand & miracle duel against the rival Titan.
+    bool engage_duel();
+
+    /// Slap (stagger/damage) the rival Titan if the God Hand is over it.
+    bool slap_rival();
+
     /// Step creature reinforcement timers, habit selection, chores, leashes, and autonomous miracles.
     void step_creature(float dt);
+
+    /// Step rival Titan AI, hand-to-hand clashes, duel miracle exchanges, and victory/defeat resolution.
+    void step_duel(float dt);
 
     /// Step village needs (Food, Wood, Housing, Prayer) and Totem worship/Belief generation.
     void step_village(float dt);
@@ -184,6 +264,7 @@ public:
 
 private:
     bool apply_miracle_effects(MiracleKind kind, Vec2 origin);
+    void resolve_duel_outcome();
 };
 
 } // namespace bw

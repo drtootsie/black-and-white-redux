@@ -13,10 +13,10 @@ Inspired by *Black & White* (2001) and *Black & White 2*.
 - [x] **Pet (Reward) vs. Slap (Punish) Learning Loop:** Real-time reinforcement memory—creature repeats rewarded habits and avoids punished ones.
 - [x] **Creature Autonomy & Chores:** Teach your creature to water crops, chop wood, heal sick villagers, or guard the village gate.
 - [x] **Creature Leashes & Miracles:** Leash of *Learning*, *Compassion*, or *Aggression*; teach your creature to cast Water, Food, and Fireball.
-- [ ] **Rival Creature Duels:** Direct hand-to-hand & miracle battles against the rival god's Titan.
+- [x] **Rival Creature Duels:** Direct hand-to-hand & miracle battles against the rival god's Titan.
 
 ## 3. Moral Alignment & Miracles
-- [ ] **Good vs. Evil Alignment Morphing:** Benevolent actions turn your God Hand, Temple, and Creature radiant gold/cyan; wrathful acts turn them crimson/obsidian.
+- [x] **Good vs. Evil Alignment Morphing:** Benevolent actions turn your God Hand, Temple, and Creature radiant gold/cyan; wrathful acts turn them crimson/obsidian.
 - [ ] **Benevolent Miracles:** *Rain Cloud*, *Food Bounty*, *Forest Growth*, *Heal Wave*, *Shield Dome*.
 - [ ] **Wrathful Miracles:** *Fireball*, *Lightning Bolt*, *Megablast*, *Plague*, *Creature Rage*.
 - [ ] **Elemental Physics Combos (*Zelda: BotW*):** Lightning chains across rain-soaked ground; Fireballs ignite forests and spread with wind.
