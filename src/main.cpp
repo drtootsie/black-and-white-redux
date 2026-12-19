@@ -45,6 +45,25 @@ SDL_Color color_for_miracle(bw::MiracleKind kind) {
     return {255, 255, 255, 255};
 }
 
+SDL_Color color_for_leash(bw::LeashKind leash) {
+    switch (leash) {
+    case bw::LeashKind::Learning:   return {56, 189, 248, 255};
+    case bw::LeashKind::Compassion: return {52, 211, 153, 255};
+    case bw::LeashKind::Aggression: return {239, 68, 68, 255};
+    case bw::LeashKind::None:       return {148, 163, 184, 255};
+    }
+    return {148, 163, 184, 255};
+}
+
+SDL_Color color_for_creature_miracle(bw::CreatureMiracle m) {
+    switch (m) {
+    case bw::CreatureMiracle::Water:    return {56, 189, 248, 255};
+    case bw::CreatureMiracle::Food:     return {250, 204, 21, 255};
+    case bw::CreatureMiracle::Fireball: return {239, 68, 68, 255};
+    }
+    return {255, 255, 255, 255};
+}
+
 void draw_circle_outline(SDL_Renderer* renderer, int cx, int cy, int radius) {
     constexpr int kSegments = 24;
     for (int i = 0; i < kSegments; ++i) {
@@ -95,6 +114,8 @@ int main(int argc, char* argv[]) {
     world.init_default_objects();
 
     bool running = true;
+    bool lt_down = false;
+    bool rt_down = false;
     uint64_t last = SDL_GetPerformanceCounter();
     const double freq = static_cast<double>(SDL_GetPerformanceFrequency());
 
@@ -144,6 +165,10 @@ int main(int argc, char* argv[]) {
                     world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
                     world.alignment = std::max(-1.0f, world.alignment - 0.2f);
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
+                    world.cycle_creature_leash(1);
+                } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
+                    world.command_creature_chore_at(world.hand.pos);
                 }
             }
             if (e.type == SDL_CONTROLLERBUTTONUP) {
@@ -170,6 +195,9 @@ int main(int argc, char* argv[]) {
                 }
                 if (e.key.keysym.sym == SDLK_f) world.pet_creature();
                 if (e.key.keysym.sym == SDLK_g) world.slap_creature();
+                if (e.key.keysym.sym == SDLK_l) world.cycle_creature_leash(1);
+                if (e.key.keysym.sym == SDLK_c) world.command_creature_chore_at(world.hand.pos);
+                if (e.key.keysym.sym == SDLK_m) world.trigger_creature_best_miracle(world.hand.pos);
                 if (e.key.keysym.sym == SDLK_LEFTBRACKET) world.cycle_creature(-1);
                 if (e.key.keysym.sym == SDLK_RIGHTBRACKET) world.cycle_creature(1);
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
@@ -195,6 +223,19 @@ int main(int argc, char* argv[]) {
             int16_t rx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
             int16_t ry = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
             right_stick = bw::World::normalize_stick(rx, ry);
+
+            int16_t lt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+            int16_t rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+            bool lt_now = lt > 16000;
+            bool rt_now = rt > 16000;
+            if (lt_now && !lt_down) {
+                world.cycle_creature_leash(1);
+            }
+            if (rt_now && !rt_down) {
+                world.trigger_creature_best_miracle(world.hand.pos);
+            }
+            lt_down = lt_now;
+            rt_down = rt_now;
         }
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
@@ -238,6 +279,25 @@ int main(int argc, char* argv[]) {
         SDL_Rect field{540, 510, 160, 80};
         SDL_SetRenderDrawColor(renderer, 74, 64, 28, 255);
         SDL_RenderFillRect(renderer, &field);
+
+        // Village Gate & Guard defense indicator
+        int gx = static_cast<int>(world.village.gate_pos.x);
+        int gy = static_cast<int>(world.village.gate_pos.y);
+        SDL_Color gate_col = world.village.gate_guarded
+            ? SDL_Color{56, 189, 248, 255}
+            : SDL_Color{148, 163, 184, 255};
+        SDL_SetRenderDrawColor(renderer, gate_col.r, gate_col.g, gate_col.b, 255);
+        SDL_Rect gate_left{gx - 24, gy - 10, 8, 20};
+        SDL_Rect gate_right{gx + 16, gy - 10, 8, 20};
+        SDL_RenderFillRect(renderer, &gate_left);
+        SDL_RenderFillRect(renderer, &gate_right);
+        SDL_Rect gate_bar_bg{gx - 20, gy - 18, 40, 4};
+        SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+        SDL_RenderFillRect(renderer, &gate_bar_bg);
+        SDL_Rect gate_bar_fill{gx - 20, gy - 18,
+            static_cast<int>(std::max(0.0f, std::min(100.0f, world.village.gate_defense)) * 0.4f), 4};
+        SDL_SetRenderDrawColor(renderer, gate_col.r, gate_col.g, gate_col.b, 255);
+        SDL_RenderFillRect(renderer, &gate_bar_fill);
 
         // Glowing Influence Ring around player's Totem
         int tx = static_cast<int>(world.village.totem_pos.x);
@@ -321,6 +381,15 @@ int main(int argc, char* argv[]) {
                 static_cast<int>(obj.pos.y - obj.radius) - lift,
                 size, size};
             SDL_Color c = color_for_object(obj.kind);
+            if (obj.kind == bw::ObjectKind::Villager && obj.sick) {
+                c = {132, 204, 22, 255};
+                SDL_SetRenderDrawColor(renderer, 163, 230, 53, 255);
+                draw_circle_outline(
+                    renderer,
+                    static_cast<int>(obj.pos.x),
+                    static_cast<int>(obj.pos.y) - lift,
+                    static_cast<int>(obj.radius + 4));
+            }
             SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
             SDL_RenderFillRect(renderer, &rect);
 
@@ -334,10 +403,20 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Creature (Wolf / Lion / Ape) with alignment & Pet/Slap feedback ring
+        // Creature (Wolf / Lion / Ape) with alignment, Leash tether, learned miracles, & Pet/Slap feedback ring
         int cx = static_cast<int>(world.creature.pos.x);
         int cy = static_cast<int>(world.creature.pos.y);
         int cr = static_cast<int>(world.creature.radius);
+        int hx = static_cast<int>(world.hand.pos.x);
+        int hy = static_cast<int>(world.hand.pos.y);
+
+        if (world.creature.leash != bw::LeashKind::None) {
+            SDL_Color lc = color_for_leash(world.creature.leash);
+            SDL_SetRenderDrawColor(renderer, lc.r, lc.g, lc.b, 255);
+            SDL_RenderDrawLine(renderer, hx, hy, cx, cy);
+            draw_circle_outline(renderer, cx, cy, cr + 5);
+        }
+
         SDL_Rect creature{cx - cr, cy - cr, cr * 2, cr * 2};
         SDL_Color cc{250, 204, 21, 255};
         if (world.alignment < 0.0f) {
@@ -352,7 +431,7 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, cc.r, cc.g, cc.b, 255);
         SDL_RenderFillRect(renderer, &creature);
 
-        // Species badge bars on creature (Wolf=speed, Lion=strength, Ape=curiosity)
+        // Habit reinforcement bar + learned creature miracle pips (Water, Food, Fireball)
         SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
         SDL_Rect stat_bg{cx - 16, cy - cr - 10, 32, 6};
         SDL_RenderFillRect(renderer, &stat_bg);
@@ -360,6 +439,22 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(renderer, 56, 189, 248, 255);
         SDL_Rect habit_bar{cx - 16, cy - cr - 10, habit_w, 6};
         SDL_RenderFillRect(renderer, &habit_bar);
+
+        const bw::CreatureMiracle c_miracles[] = {
+            bw::CreatureMiracle::Water,
+            bw::CreatureMiracle::Food,
+            bw::CreatureMiracle::Fireball,
+        };
+        for (int mi = 0; mi < 3; ++mi) {
+            SDL_Color mc = color_for_creature_miracle(c_miracles[mi]);
+            SDL_SetRenderDrawColor(renderer, mc.r, mc.g, mc.b, 255);
+            SDL_Rect pip{cx - 14 + mi * 11, cy - cr - 20, 7, 7};
+            if (world.creature.knows_miracle(c_miracles[mi])) {
+                SDL_RenderFillRect(renderer, &pip);
+            } else {
+                SDL_RenderDrawRect(renderer, &pip);
+            }
+        }
 
         if (world.creature.feedback_timer > 0.0f) {
             if (world.creature.last_feedback == bw::FeedbackKind::Pet) {
@@ -392,9 +487,6 @@ int main(int argc, char* argv[]) {
         }
 
         // God Hand cursor (filled when holding, outlined ring when open)
-        int hx = static_cast<int>(world.hand.pos.x);
-        int hy = static_cast<int>(world.hand.pos.y);
-
         // Radial miracle wheel (RB / E)
         if (world.wheel_open) {
             constexpr int kWheelRadius = 64;

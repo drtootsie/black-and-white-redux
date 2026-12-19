@@ -11,6 +11,21 @@ float clamp_f(float v, float lo, float hi) {
     return std::max(lo, std::min(v, hi));
 }
 
+float dist_between(Vec2 a, Vec2 b) {
+    float dx = a.x - b.x;
+    float dy = a.y - b.y;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+bool to_creature_miracle(MiracleKind kind, CreatureMiracle& out) {
+    switch (kind) {
+    case MiracleKind::RainCloud:  out = CreatureMiracle::Water; return true;
+    case MiracleKind::FoodBounty: out = CreatureMiracle::Food; return true;
+    case MiracleKind::Fireball:   out = CreatureMiracle::Fireball; return true;
+    default: return false;
+    }
+}
+
 bool try_convert_town(NeutralTown& town, VillageState& village) {
     if (town.converted || (town.belief < 100.0f && town.fear < 100.0f)) {
         return false;
@@ -39,6 +54,8 @@ void World::init_default_objects() {
     add(ObjectKind::Villager, 560.0f, 330.0f, 9.0f, 1.0f);
     add(ObjectKind::Villager, 680.0f, 350.0f, 9.0f, 1.0f);
     add(ObjectKind::Villager, 610.0f, 410.0f, 9.0f, 1.0f);
+    add(ObjectKind::Villager, 500.0f, 395.0f, 9.0f, 1.0f);
+    objects.back().sick = true;
 
     // Trees on the outskirts
     add(ObjectKind::Tree, 360.0f, 240.0f, 16.0f, 2.2f);
@@ -107,7 +124,7 @@ void World::step_village(float dt) {
     for (auto& obj : objects) {
         if (obj.kind == ObjectKind::Villager) {
             ++villager_count;
-            if (!obj.held) {
+            if (!obj.held && !obj.sick) {
                 float dx = obj.pos.x - village.totem_pos.x;
                 float dy = obj.pos.y - village.totem_pos.y;
                 float dist_sq = dx * dx + dy * dy;
@@ -333,12 +350,9 @@ bool World::can_cast_miracle(MiracleKind kind) const {
     return kind != MiracleKind::None && village.mana >= miracle_mana_cost(kind);
 }
 
-bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
-    if (!can_cast_miracle(kind)) return false;
-
-    float px = clamp_f(pos.x, kHandMargin, kWidth - kHandMargin);
-    float py = clamp_f(pos.y, kHandMargin, kHeight - kHandMargin);
-    Vec2 origin{px, py};
+bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
+    float px = origin.x;
+    float py = origin.y;
 
     switch (kind) {
     case MiracleKind::FoodBounty:
@@ -353,6 +367,14 @@ bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
             origin, {0.0f, 0.0f}, 16.0f, 2.2f, false});
         if (is_within_influence(origin)) {
+            village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
+        }
+        for (auto& obj : objects) {
+            if (obj.kind == ObjectKind::Grain && dist_between(obj.pos, origin) <= 160.0f) {
+                obj.crop_hydration = 100.0f;
+            }
+        }
+        if (dist_between(origin, village.crop_field_pos) <= 140.0f) {
             village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
         }
         break;
@@ -385,6 +407,9 @@ bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
             if (dx * dx + dy * dy <= kHealRadius * kHealRadius) {
                 obj.vel = {0.0f, 0.0f};
                 obj.vz = 0.0f;
+                if (obj.kind == ObjectKind::Villager) {
+                    obj.sick = false;
+                }
             }
         }
         break;
@@ -393,8 +418,6 @@ bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
         return false;
     }
 
-    village.mana = clamp_f(village.mana - miracle_mana_cost(kind), 0.0f, 100.0f);
-    village.prayer = clamp_f(village.prayer - 12.0f, 0.0f, 100.0f);
     active_miracles.push_back(ActiveMiracle{kind, origin, 12.0f, 140.0f, 0.0f, 0.75f});
 
     for (auto& town : neutral_towns) {
@@ -413,6 +436,35 @@ bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
             }
             try_convert_town(town, village);
         }
+    }
+    return true;
+}
+
+bool World::cast_miracle(MiracleKind kind, Vec2 pos) {
+    if (!can_cast_miracle(kind)) return false;
+
+    float px = clamp_f(pos.x, kHandMargin, kWidth - kHandMargin);
+    float py = clamp_f(pos.y, kHandMargin, kHeight - kHandMargin);
+    Vec2 origin{px, py};
+
+    if (!apply_miracle_effects(kind, origin)) {
+        return false;
+    }
+
+    village.mana = clamp_f(village.mana - miracle_mana_cost(kind), 0.0f, 100.0f);
+    village.prayer = clamp_f(village.prayer - 12.0f, 0.0f, 100.0f);
+
+    CreatureMiracle cm{};
+    if (to_creature_miracle(kind, cm)) {
+        if (creature.leash == LeashKind::Learning ||
+            dist_between(creature.pos, origin) <= kCreatureObserveRadius) {
+            creature.observe_miracle(cm, 0.50f);
+        }
+    }
+    if (kind == MiracleKind::RainCloud &&
+        creature.leash == LeashKind::Learning &&
+        dist_between(origin, village.crop_field_pos) <= 110.0f) {
+        command_creature_chore(CreatureHabit::WaterCrops);
     }
     return true;
 }
@@ -458,12 +510,116 @@ bool World::is_within_influence(Vec2 p) const {
     return false;
 }
 
+MiracleKind World::miracle_for_creature(CreatureMiracle miracle) {
+    switch (miracle) {
+    case CreatureMiracle::Water:    return MiracleKind::RainCloud;
+    case CreatureMiracle::Food:     return MiracleKind::FoodBounty;
+    case CreatureMiracle::Fireball: return MiracleKind::Fireball;
+    }
+    return MiracleKind::None;
+}
+
 void World::select_creature(CreatureSpecies species) {
     creature.select_species(species);
 }
 
 void World::cycle_creature(int delta) {
     creature.cycle_species(delta);
+}
+
+void World::set_creature_leash(LeashKind leash) {
+    creature.set_leash(leash);
+}
+
+void World::cycle_creature_leash(int delta) {
+    creature.cycle_leash(delta);
+}
+
+void World::command_creature_chore(CreatureHabit chore) {
+    creature.current_habit = chore;
+    creature.habit_timer = Creature::kDefaultHabitDuration * 1.5f;
+    creature.reinforce_habit(chore, 0.25f);
+}
+
+CreatureHabit World::command_creature_chore_at(Vec2 pos) {
+    // Prefer context-sensitive chore matching whatever is under the God Hand
+    for (const auto& obj : objects) {
+        if (obj.kind == ObjectKind::Villager && obj.sick && dist_between(pos, obj.pos) <= 90.0f) {
+            command_creature_chore(CreatureHabit::HealVillager);
+            return CreatureHabit::HealVillager;
+        }
+    }
+    if (dist_between(pos, village.crop_field_pos) <= 95.0f) {
+        command_creature_chore(CreatureHabit::WaterCrops);
+        return CreatureHabit::WaterCrops;
+    }
+    if (dist_between(pos, village.gate_pos) <= 90.0f) {
+        command_creature_chore(CreatureHabit::GuardGate);
+        return CreatureHabit::GuardGate;
+    }
+    for (const auto& obj : objects) {
+        if (obj.kind == ObjectKind::Tree && dist_between(pos, obj.pos) <= 85.0f) {
+            command_creature_chore(CreatureHabit::ChopWood);
+            return CreatureHabit::ChopWood;
+        }
+        if (obj.kind == ObjectKind::Villager && dist_between(pos, obj.pos) <= 85.0f) {
+            command_creature_chore(CreatureHabit::HealVillager);
+            return CreatureHabit::HealVillager;
+        }
+    }
+
+    static constexpr CreatureHabit kChores[] = {
+        CreatureHabit::WaterCrops,
+        CreatureHabit::ChopWood,
+        CreatureHabit::HealVillager,
+        CreatureHabit::GuardGate,
+    };
+    int next_idx = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (creature.current_habit == kChores[i]) {
+            next_idx = (i + 1) % 4;
+            break;
+        }
+    }
+    command_creature_chore(kChores[next_idx]);
+    return kChores[next_idx];
+}
+
+bool World::cast_creature_miracle(CreatureMiracle miracle, Vec2 pos) {
+    if (!creature.knows_miracle(miracle) || creature.miracle_cooldown > 0.0f) {
+        return false;
+    }
+    MiracleKind kind = miracle_for_creature(miracle);
+    if (kind == MiracleKind::None) return false;
+
+    Vec2 origin{
+        clamp_f(pos.x, kHandMargin, kWidth - kHandMargin),
+        clamp_f(pos.y, kHandMargin, kHeight - kHandMargin),
+    };
+    if (!apply_miracle_effects(kind, origin)) {
+        return false;
+    }
+
+    creature.miracle_cooldown = Creature::kMiracleCooldown;
+    ++creature.miracle_memories[Creature::miracle_index(miracle)].cast_count;
+    return true;
+}
+
+bool World::trigger_creature_best_miracle(Vec2 pos) {
+    if (creature.leash == LeashKind::Aggression) {
+        if (cast_creature_miracle(CreatureMiracle::Fireball, pos)) return true;
+    } else if (creature.current_habit == CreatureHabit::WaterCrops) {
+        if (cast_creature_miracle(CreatureMiracle::Water, pos)) return true;
+    }
+    const CreatureMiracle order[] = {
+        CreatureMiracle::Water,
+        CreatureMiracle::Food,
+        CreatureMiracle::Fireball,
+    };
+    for (CreatureMiracle m : order) {
+        if (cast_creature_miracle(m, pos)) return true;
+    }
+    return false;
 }
 
 bool World::is_hand_over_creature() const {
@@ -506,10 +662,8 @@ void World::step_creature(float dt) {
         }
     }
 
-    creature.habit_timer -= dt;
-    if (creature.habit_timer <= 0.0f) {
-        creature.choose_next_habit();
-    }
+    creature.chore_cooldown = std::max(0.0f, creature.chore_cooldown - dt);
+    creature.miracle_cooldown = std::max(0.0f, creature.miracle_cooldown - dt);
 
     auto find_nearest = [&](ObjectKind k1, ObjectKind k2) -> const WorldObject* {
         const WorldObject* best = nullptr;
@@ -528,6 +682,64 @@ void World::step_creature(float dt) {
         return best;
     };
 
+    auto find_nearest_sick_villager = [&]() -> WorldObject* {
+        WorldObject* best = nullptr;
+        float best_d2 = 1e12f;
+        for (auto& obj : objects) {
+            if (obj.held || obj.kind != ObjectKind::Villager || !obj.sick) continue;
+            float dx = obj.pos.x - creature.pos.x;
+            float dy = obj.pos.y - creature.pos.y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best = &obj;
+            }
+        }
+        return best;
+    };
+
+    // Leash of Learning: hovering the hand near a chore station guides & teaches that chore
+    bool hand_guiding_station = false;
+    if (creature.leash == LeashKind::Learning) {
+        CreatureHabit guided = creature.current_habit;
+        if (dist_between(hand.pos, village.crop_field_pos) <= 90.0f) {
+            guided = CreatureHabit::WaterCrops;
+            hand_guiding_station = true;
+        } else if (dist_between(hand.pos, village.gate_pos) <= 85.0f) {
+            guided = CreatureHabit::GuardGate;
+            hand_guiding_station = true;
+        } else {
+            for (const auto& obj : objects) {
+                if (obj.kind == ObjectKind::Villager && obj.sick && dist_between(hand.pos, obj.pos) <= 85.0f) {
+                    guided = CreatureHabit::HealVillager;
+                    hand_guiding_station = true;
+                    break;
+                }
+                if (obj.kind == ObjectKind::Tree && dist_between(hand.pos, obj.pos) <= 85.0f) {
+                    guided = CreatureHabit::ChopWood;
+                    hand_guiding_station = true;
+                    break;
+                }
+            }
+        }
+        if (hand_guiding_station && guided != creature.current_habit) {
+            creature.current_habit = guided;
+            creature.habit_timer = Creature::kDefaultHabitDuration * 1.5f;
+            creature.reinforce_habit(guided, 0.15f);
+        }
+    }
+
+    creature.habit_timer -= dt;
+    if (creature.habit_timer <= 0.0f) {
+        if (creature.leash == LeashKind::Compassion && find_nearest_sick_villager() != nullptr &&
+            !creature.is_habit_avoided(CreatureHabit::HealVillager)) {
+            creature.current_habit = CreatureHabit::HealVillager;
+            creature.habit_timer = Creature::kDefaultHabitDuration;
+        } else {
+            creature.choose_next_habit();
+        }
+    }
+
     Vec2 target = village.totem_pos;
     switch (creature.current_habit) {
     case CreatureHabit::GatherFood:
@@ -536,8 +748,11 @@ void World::step_creature(float dt) {
         }
         break;
     case CreatureHabit::GatherWood:
+    case CreatureHabit::ChopWood:
         if (const WorldObject* tree = find_nearest(ObjectKind::Tree, ObjectKind::Tree)) {
             target = tree->pos;
+        } else {
+            target = {360.0f, 240.0f};
         }
         break;
     case CreatureHabit::WorshipTotem:
@@ -556,6 +771,31 @@ void World::step_creature(float dt) {
             target = villager->pos;
         }
         break;
+    case CreatureHabit::WaterCrops:
+        target = village.crop_field_pos;
+        break;
+    case CreatureHabit::HealVillager:
+        if (WorldObject* sick_v = find_nearest_sick_villager()) {
+            target = sick_v->pos;
+        } else if (const WorldObject* villager = find_nearest(ObjectKind::Villager, ObjectKind::Villager)) {
+            target = villager->pos;
+        }
+        break;
+    case CreatureHabit::GuardGate:
+        target = village.gate_pos;
+        break;
+    }
+
+    // Leash tether pulling when hand leads the creature away
+    if (creature.leash == LeashKind::Learning && !hand_guiding_station &&
+        dist_between(creature.pos, hand.pos) > kLeashTetherDistance) {
+        target = hand.pos;
+    } else if (creature.leash == LeashKind::Aggression && !is_within_influence(hand.pos) &&
+               dist_between(creature.pos, hand.pos) > kLeashTetherDistance) {
+        target = hand.pos;
+    } else if (creature.leash == LeashKind::Compassion && !Creature::is_chore(creature.current_habit) &&
+               dist_between(creature.pos, hand.pos) > kLeashTetherDistance * 1.8f) {
+        target = hand.pos;
     }
 
     float dx = target.x - creature.pos.x;
@@ -563,8 +803,127 @@ void World::step_creature(float dt) {
     float dist = std::sqrt(dx * dx + dy * dy);
     if (dist > 6.0f) {
         float speed = Creature::kBaseMoveSpeed * creature.stats.speed;
-        creature.pos.x += (dx / dist) * speed * dt;
-        creature.pos.y += (dy / dist) * speed * dt;
+        float step_dist = std::min(dist, speed * dt);
+        creature.pos.x += (dx / dist) * step_dist;
+        creature.pos.y += (dy / dist) * step_dist;
+    }
+
+    // Execute chore effects on arrival at the chore target
+    bool guarding_at_gate = false;
+    switch (creature.current_habit) {
+    case CreatureHabit::WaterCrops:
+        if (dist_between(creature.pos, village.crop_field_pos) <= kChoreInteractRadius &&
+            creature.chore_cooldown <= 0.0f) {
+            village.food = clamp_f(village.food + 10.0f, 0.0f, 100.0f);
+            int nearby_grains = 0;
+            for (auto& obj : objects) {
+                if (obj.kind == ObjectKind::Grain &&
+                    dist_between(obj.pos, village.crop_field_pos) <= 140.0f) {
+                    obj.crop_hydration = 100.0f;
+                    ++nearby_grains;
+                }
+            }
+            if (nearby_grains < 4) {
+                float offset_x = static_cast<float>((creature.chores_completed % 3) - 1) * 24.0f;
+                objects.push_back(WorldObject{
+                    next_object_id++,
+                    ObjectKind::Grain,
+                    {clamp_f(village.crop_field_pos.x + offset_x, 20.0f, kWidth - 20.0f),
+                     clamp_f(village.crop_field_pos.y + 8.0f, 20.0f, kHeight - 20.0f)},
+                    {0.0f, 0.0f}, 10.0f, 0.6f, false});
+            }
+            creature.chore_cooldown = Creature::kChoreCooldown;
+            ++creature.chores_completed;
+        }
+        break;
+    case CreatureHabit::ChopWood:
+        if (dist_between(creature.pos, target) <= kChoreInteractRadius &&
+            creature.chore_cooldown <= 0.0f) {
+            village.wood = clamp_f(village.wood + 12.0f, 0.0f, 100.0f);
+            creature.chore_cooldown = Creature::kChoreCooldown;
+            ++creature.chores_completed;
+        }
+        break;
+    case CreatureHabit::HealVillager:
+        if (creature.chore_cooldown <= 0.0f) {
+            WorldObject* sick_v = find_nearest_sick_villager();
+            if (sick_v && dist_between(creature.pos, sick_v->pos) <= kChoreInteractRadius + 14.0f) {
+                sick_v->sick = false;
+                alignment = clamp_f(alignment + 0.05f, -1.0f, 1.0f);
+                village.prayer = clamp_f(village.prayer + 4.0f, 0.0f, 100.0f);
+                creature.chore_cooldown = Creature::kChoreCooldown;
+                ++creature.chores_completed;
+            } else if (dist_between(creature.pos, target) <= kChoreInteractRadius) {
+                village.prayer = clamp_f(village.prayer + 1.5f, 0.0f, 100.0f);
+                creature.chore_cooldown = Creature::kChoreCooldown;
+                ++creature.chores_completed;
+            }
+        }
+        break;
+    case CreatureHabit::GuardGate:
+        if (dist_between(creature.pos, village.gate_pos) <= kChoreInteractRadius + 24.0f) {
+            guarding_at_gate = true;
+            village.gate_guarded = true;
+            village.gate_defense = clamp_f(village.gate_defense + 18.0f * dt, 0.0f, 100.0f);
+            // Deflect fast-moving incoming projectiles/rocks near the gate outward
+            for (auto& obj : objects) {
+                if (obj.held || obj.kind == ObjectKind::Villager) continue;
+                float speed_sq = obj.vel.x * obj.vel.x + obj.vel.y * obj.vel.y;
+                if (speed_sq > 70.0f * 70.0f &&
+                    dist_between(obj.pos, village.gate_pos) <= 110.0f) {
+                    float odx = obj.pos.x - village.totem_pos.x;
+                    float ody = obj.pos.y - village.totem_pos.y;
+                    float od = std::sqrt(odx * odx + ody * ody);
+                    float nx = od > 1e-3f ? odx / od : 0.0f;
+                    float ny = od > 1e-3f ? ody / od : -1.0f;
+                    obj.vel.x = nx * 240.0f;
+                    obj.vel.y = ny * 240.0f;
+                }
+            }
+            if (creature.chore_cooldown <= 0.0f) {
+                village.gate_defense = clamp_f(village.gate_defense + 10.0f, 0.0f, 100.0f);
+                creature.chore_cooldown = Creature::kChoreCooldown;
+                ++creature.chores_completed;
+            }
+        }
+        break;
+    default:
+        break;
+    }
+
+    if (!guarding_at_gate) {
+        village.gate_guarded = false;
+        village.gate_defense = clamp_f(village.gate_defense - 3.0f * dt, 0.0f, 100.0f);
+    }
+
+    // Autonomous creature miracle casting based on leash & learned miracles
+    if (creature.miracle_cooldown <= 0.0f) {
+        if (creature.leash == LeashKind::Aggression &&
+            creature.knows_miracle(CreatureMiracle::Fireball)) {
+            for (const auto& town : neutral_towns) {
+                if (!town.converted && dist_between(creature.pos, town.pos) <= 260.0f) {
+                    cast_creature_miracle(CreatureMiracle::Fireball, town.pos);
+                    break;
+                }
+            }
+            if (creature.miracle_cooldown <= 0.0f &&
+                !is_within_influence(hand.pos) &&
+                dist_between(creature.pos, hand.pos) <= 220.0f) {
+                cast_creature_miracle(CreatureMiracle::Fireball, hand.pos);
+            }
+        } else if (creature.current_habit == CreatureHabit::WaterCrops &&
+                   creature.knows_miracle(CreatureMiracle::Water) &&
+                   dist_between(creature.pos, village.crop_field_pos) <= 90.0f) {
+            cast_creature_miracle(CreatureMiracle::Water, village.crop_field_pos);
+        } else if ((creature.leash == LeashKind::Compassion || creature.current_habit == CreatureHabit::GatherFood) &&
+                   village.food < 35.0f &&
+                   creature.knows_miracle(CreatureMiracle::Food)) {
+            cast_creature_miracle(CreatureMiracle::Food, village.totem_pos);
+        } else if (creature.leash == LeashKind::Compassion &&
+                   village.wood < 30.0f &&
+                   creature.knows_miracle(CreatureMiracle::Water)) {
+            cast_creature_miracle(CreatureMiracle::Water, creature.pos);
+        }
     }
 
     creature.pos.x += creature.vel.x * dt;

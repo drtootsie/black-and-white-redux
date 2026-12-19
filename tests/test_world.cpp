@@ -465,6 +465,105 @@ void test_creature_selection_and_pet_vs_slap_loop() {
     CHECK(wolf_world.creature.pos.x > lion_world.creature.pos.x);
 }
 
+void test_creature_chores_water_chop_heal_guard() {
+    bw::World world;
+    world.village.food = 30.0f;
+    world.village.wood = 25.0f;
+    world.village.prayer = 20.0f;
+
+    // Add a tree, a sick villager, and a dry grain crop
+    world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Tree, {360.0f, 240.0f}, {}, 16.0f, 2.2f, false});
+    world.objects.push_back(bw::WorldObject{2, bw::ObjectKind::Villager, {500.0f, 380.0f}, {}, 9.0f, 1.0f, false});
+    world.objects.back().sick = true;
+    world.objects.push_back(bw::WorldObject{3, bw::ObjectKind::Grain, {620.0f, 545.0f}, {}, 10.0f, 0.6f, false});
+    world.objects.back().crop_hydration = 20.0f;
+    world.next_object_id = 4;
+
+    // 1. Water Crops chore: context command near crop_field_pos -> hydrates grain & boosts food
+    CHECK(world.command_creature_chore_at(world.village.crop_field_pos) == bw::CreatureHabit::WaterCrops);
+    world.creature.pos = {world.village.crop_field_pos.x, world.village.crop_field_pos.y - 30.0f};
+    float food_before = world.village.food;
+    world.step(0.5f);
+    CHECK(world.village.food > food_before);
+    CHECK(near(world.objects[2].crop_hydration, 100.0f));
+    CHECK(world.creature.chores_completed >= 1);
+
+    // 2. Chop Wood chore: context command near Tree -> increases village wood
+    CHECK(world.command_creature_chore_at({360.0f, 240.0f}) == bw::CreatureHabit::ChopWood);
+    world.creature.chore_cooldown = 0.0f;
+    world.creature.pos = {370.0f, 240.0f};
+    float wood_before = world.village.wood;
+    world.step(0.5f);
+    CHECK(world.village.wood > wood_before);
+
+    // 3. Heal Villager chore: context command near sick villager -> cures sickness & raises alignment
+    CHECK(world.command_creature_chore_at({500.0f, 380.0f}) == bw::CreatureHabit::HealVillager);
+    world.creature.chore_cooldown = 0.0f;
+    world.creature.pos = {505.0f, 380.0f};
+    float align_before = world.alignment;
+    world.step(0.5f);
+    CHECK(!world.objects[1].sick);
+    CHECK(world.alignment > align_before);
+
+    // 4. Guard Gate chore: context command near gate -> sets gate_guarded, raises gate_defense, deflects incoming rock
+    CHECK(world.command_creature_chore_at(world.village.gate_pos) == bw::CreatureHabit::GuardGate);
+    world.objects.push_back(bw::WorldObject{10, bw::ObjectKind::Rock, {640.0f, 200.0f}, {0.0f, 200.0f}, 12.0f, 2.6f, false});
+    world.creature.chore_cooldown = 0.0f;
+    world.creature.pos = {world.village.gate_pos.x, world.village.gate_pos.y + 10.0f};
+    world.step(0.05f);
+    CHECK(world.village.gate_guarded);
+    CHECK(world.village.gate_defense > 0.0f);
+    CHECK(world.objects.back().vel.y < 0.0f);
+}
+
+void test_creature_leashes_and_miracles() {
+    bw::World world;
+    world.village.mana = 50.0f;
+    world.village.food = 40.0f;
+    world.select_creature(bw::CreatureSpecies::Wolf);
+
+    // Attach Leash of Learning -> player miracle casts teach Water, Food, Fireball in 1 cast each
+    world.set_creature_leash(bw::LeashKind::Learning);
+    CHECK(world.creature.leash == bw::LeashKind::Learning);
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {640.0f, 360.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::FoodBounty, {640.0f, 360.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::Fireball, {220.0f, 220.0f}));
+    CHECK(world.creature.knows_miracle(bw::CreatureMiracle::Water));
+    CHECK(world.creature.knows_miracle(bw::CreatureMiracle::Food));
+    CHECK(world.creature.knows_miracle(bw::CreatureMiracle::Fireball));
+
+    // Leading with Learning leash near crop field teaches WaterCrops
+    world.hand.pos = world.village.crop_field_pos;
+    world.step(0.1f);
+    CHECK(world.creature.current_habit == bw::CreatureHabit::WaterCrops);
+
+    // Creature casts Water miracle directly without draining player mana
+    float mana_before = world.village.mana;
+    size_t objs_before = world.objects.size();
+    CHECK(world.cast_creature_miracle(bw::CreatureMiracle::Water, {500.0f, 300.0f}));
+    CHECK(near(world.village.mana, mana_before));
+    CHECK(world.objects.size() == objs_before + 1);
+    CHECK(world.objects.back().kind == bw::ObjectKind::Tree);
+    CHECK(world.creature.miracle_memory(bw::CreatureMiracle::Water).cast_count == 1);
+    // Cooldown prevents immediate second cast
+    CHECK(!world.cast_creature_miracle(bw::CreatureMiracle::Food, {640.0f, 360.0f}));
+
+    // After cooldown, Creature casts Food miracle -> spawns 2 Grain
+    world.creature.miracle_cooldown = 0.0f;
+    objs_before = world.objects.size();
+    CHECK(world.cast_creature_miracle(bw::CreatureMiracle::Food, {640.0f, 360.0f}));
+    CHECK(world.objects.size() == objs_before + 2);
+
+    // Leash of Aggression autonomously casts Fireball at nearby unconverted neutral town
+    world.neutral_towns.push_back(bw::NeutralTown{1, {220.0f, 220.0f}, 56.0f, 0.0f, 0.0f, false});
+    world.set_creature_leash(bw::LeashKind::Aggression);
+    world.creature.pos = {240.0f, 240.0f};
+    world.creature.miracle_cooldown = 0.0f;
+    world.step(0.1f);
+    CHECK(world.neutral_towns[0].fear > 40.0f);
+    CHECK(world.creature.miracle_memory(bw::CreatureMiracle::Fireball).cast_count >= 1);
+}
+
 } // namespace
 
 int main() {
@@ -484,6 +583,8 @@ int main() {
     test_miracle_world_and_villager_effects();
     test_grain_dropoff_converted_town_influence_and_radius_cap();
     test_creature_selection_and_pet_vs_slap_loop();
+    test_creature_chores_water_chop_heal_guard();
+    test_creature_leashes_and_miracles();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

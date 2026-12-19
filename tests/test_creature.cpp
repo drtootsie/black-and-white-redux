@@ -105,12 +105,88 @@ void test_curiosity_scales_learning_rate() {
           lion.habit_weight(bw::CreatureHabit::EatVillager));
 }
 
+void test_chores_and_leash_biases() {
+    CHECK(bw::Creature::is_chore(bw::CreatureHabit::WaterCrops));
+    CHECK(bw::Creature::is_chore(bw::CreatureHabit::ChopWood));
+    CHECK(bw::Creature::is_chore(bw::CreatureHabit::HealVillager));
+    CHECK(bw::Creature::is_chore(bw::CreatureHabit::GuardGate));
+    CHECK(!bw::Creature::is_chore(bw::CreatureHabit::ExploreWilds));
+    CHECK(!bw::Creature::is_chore(bw::CreatureHabit::EatVillager));
+
+    CHECK(std::strcmp(bw::Creature::habit_name(bw::CreatureHabit::WaterCrops), "Water Crops") == 0);
+    CHECK(std::strcmp(bw::Creature::habit_name(bw::CreatureHabit::ChopWood), "Chop Wood") == 0);
+    CHECK(std::strcmp(bw::Creature::habit_name(bw::CreatureHabit::HealVillager), "Heal Villager") == 0);
+    CHECK(std::strcmp(bw::Creature::habit_name(bw::CreatureHabit::GuardGate), "Guard Gate") == 0);
+
+    bw::Creature c;
+    CHECK(c.leash == bw::LeashKind::None);
+    CHECK(std::strcmp(bw::Creature::leash_name(bw::LeashKind::None), "None") == 0);
+    c.cycle_leash(1);
+    CHECK(c.leash == bw::LeashKind::Learning);
+    CHECK(std::strcmp(bw::Creature::leash_name(bw::LeashKind::Learning), "Learning") == 0);
+    c.cycle_leash(1);
+    CHECK(c.leash == bw::LeashKind::Compassion);
+    CHECK(std::strcmp(bw::Creature::leash_name(bw::LeashKind::Compassion), "Compassion") == 0);
+    c.cycle_leash(1);
+    CHECK(c.leash == bw::LeashKind::Aggression);
+    CHECK(std::strcmp(bw::Creature::leash_name(bw::LeashKind::Aggression), "Aggression") == 0);
+    c.cycle_leash(1);
+    CHECK(c.leash == bw::LeashKind::None);
+
+    // Leash of Learning doubles Pet/Slap learning delta
+    bw::Creature normal_c;
+    normal_c.select_species(bw::CreatureSpecies::Wolf);
+    normal_c.apply_feedback(bw::FeedbackKind::Pet, bw::CreatureHabit::WaterCrops);
+
+    bw::Creature learning_c;
+    learning_c.select_species(bw::CreatureSpecies::Wolf);
+    learning_c.set_leash(bw::LeashKind::Learning);
+    learning_c.apply_feedback(bw::FeedbackKind::Pet, bw::CreatureHabit::WaterCrops);
+    CHECK(near(learning_c.habit_weight(bw::CreatureHabit::WaterCrops),
+               normal_c.habit_weight(bw::CreatureHabit::WaterCrops) * 2.0f));
+
+    // Compassion leash favors benevolent chores over EatVillager; Aggression favors GuardGate
+    c.set_leash(bw::LeashKind::Compassion);
+    CHECK(c.habit_score(bw::CreatureHabit::HealVillager) > c.habit_score(bw::CreatureHabit::EatVillager));
+    c.set_leash(bw::LeashKind::Aggression);
+    CHECK(c.habit_score(bw::CreatureHabit::GuardGate) > c.habit_score(bw::CreatureHabit::HealVillager));
+}
+
+void test_creature_miracle_learning() {
+    CHECK(std::strcmp(bw::Creature::creature_miracle_name(bw::CreatureMiracle::Water), "Water") == 0);
+    CHECK(std::strcmp(bw::Creature::creature_miracle_name(bw::CreatureMiracle::Food), "Food") == 0);
+    CHECK(std::strcmp(bw::Creature::creature_miracle_name(bw::CreatureMiracle::Fireball), "Fireball") == 0);
+
+    bw::Creature c;
+    c.select_species(bw::CreatureSpecies::Wolf); // curiosity = 1.0
+
+    // Without Learning leash, Water takes 2 observations (0.5 + 0.5)
+    CHECK(!c.knows_miracle(bw::CreatureMiracle::Water));
+    c.observe_miracle(bw::CreatureMiracle::Water, 0.50f);
+    CHECK(!c.knows_miracle(bw::CreatureMiracle::Water));
+    CHECK(near(c.miracle_memory(bw::CreatureMiracle::Water).learning_progress, 0.50f));
+    c.observe_miracle(bw::CreatureMiracle::Water, 0.50f);
+    CHECK(c.knows_miracle(bw::CreatureMiracle::Water));
+
+    // With Learning leash (2x multiplier), Fireball is learned in 1 observation
+    c.set_leash(bw::LeashKind::Learning);
+    c.observe_miracle(bw::CreatureMiracle::Fireball, 0.50f);
+    CHECK(c.knows_miracle(bw::CreatureMiracle::Fireball));
+
+    // Direct teaching immediately unlocks Food
+    c.teach_miracle(bw::CreatureMiracle::Food);
+    CHECK(c.knows_miracle(bw::CreatureMiracle::Food));
+    CHECK(near(c.miracle_memory(bw::CreatureMiracle::Food).learning_progress, 1.0f));
+}
+
 } // namespace
 
 int main() {
     test_species_stat_profiles_and_selection();
     test_pet_vs_slap_reinforcement_memory();
     test_curiosity_scales_learning_rate();
+    test_chores_and_leash_biases();
+    test_creature_miracle_learning();
 
     if (g_failures == 0) {
         std::cout << "All creature tests passed.\n";
