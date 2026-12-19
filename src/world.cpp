@@ -12,7 +12,7 @@ float clamp_f(float v, float lo, float hi) {
 }
 
 bool try_convert_town(NeutralTown& town, VillageState& village) {
-    if (town.converted || town.belief < 100.0f) {
+    if (town.converted || (town.belief < 100.0f && town.fear < 100.0f)) {
         return false;
     }
     town.converted = true;
@@ -444,7 +444,19 @@ MiracleKind World::finish_gesture() {
 bool World::is_within_influence(Vec2 p) const {
     float dx = p.x - village.totem_pos.x;
     float dy = p.y - village.totem_pos.y;
-    return dx * dx + dy * dy <= village.influence_radius * village.influence_radius;
+    if (dx * dx + dy * dy <= village.influence_radius * village.influence_radius) {
+        return true;
+    }
+    for (const auto& town : neutral_towns) {
+        if (!town.converted) continue;
+        float tdx = p.x - town.pos.x;
+        float tdy = p.y - town.pos.y;
+        float local_r = town.radius * 2.0f;
+        if (tdx * tdx + tdy * tdy <= local_r * local_r) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const WorldObject* World::find_nearest_grabbable() const {

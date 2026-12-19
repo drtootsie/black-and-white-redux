@@ -394,6 +394,30 @@ void test_miracle_world_and_villager_effects() {
     CHECK(world.neutral_towns[0].fear < fear_before);
 }
 
+void test_grain_dropoff_converted_town_influence_and_radius_cap() {
+    bw::World world;
+    world.village.food = 30.0f;
+    world.village.mana = 50.0f;
+
+    // Grain within totem drop radius (+20 food) vs out-of-range Grain (not consumed)
+    world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Grain, {650.0f, 360.0f}, {}, 10.0f, 0.6f, false});
+    world.objects.push_back(bw::WorldObject{2, bw::ObjectKind::Grain, {800.0f, 360.0f}, {}, 10.0f, 0.6f, false});
+    world.step(0.1f);
+    CHECK(world.objects.size() == 1);
+    CHECK(world.objects[0].id == 2);
+    CHECK(world.village.food > 48.0f);
+
+    // Converted distant town projects its own local influence ring and caps main radius
+    world.village.influence_radius = bw::World::kMaxInfluenceRadius - 20.0f;
+    world.neutral_towns.push_back(bw::NeutralTown{1, {1180.0f, 120.0f}, 56.0f, 70.0f, 0.0f, false});
+    CHECK(!world.is_within_influence({1180.0f, 120.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::FoodBounty, {1180.0f, 120.0f}));
+    CHECK(world.neutral_towns[0].converted);
+    CHECK(world.is_within_influence({1180.0f, 120.0f}));
+    CHECK(world.is_within_influence({1240.0f, 120.0f}));
+    CHECK(near(world.village.influence_radius, bw::World::kMaxInfluenceRadius));
+}
+
 } // namespace
 
 int main() {
@@ -411,6 +435,7 @@ int main() {
     test_passive_influence_growth_and_conversion();
     test_miracle_mana_cost_and_gating();
     test_miracle_world_and_villager_effects();
+    test_grain_dropoff_converted_town_influence_and_radius_cap();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

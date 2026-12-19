@@ -250,6 +250,9 @@ int main(int argc, char* argv[]) {
             }
             SDL_SetRenderDrawColor(renderer, tc.r, tc.g, tc.b, 255);
             draw_circle_outline(renderer, ntx, nty, static_cast<int>(town.radius));
+            if (town.converted) {
+                draw_circle_outline(renderer, ntx, nty, static_cast<int>(town.radius * 2.0f));
+            }
             SDL_Rect hall{ntx - 12, nty - 12, 24, 24};
             SDL_RenderFillRect(renderer, &hall);
 
