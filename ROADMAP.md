@@ -5,8 +5,8 @@ Inspired by *Black & White* (2001) and *Black & White 2*.
 ## 1. God Hand & World Interaction
 - [x] **Controller-First God Hand:** Smooth Left Stick cursor, `A` to grab/throw villagers, trees, rocks, fish, and grain.
 - [x] **Gesture Miracle Casting:** Cast miracles via radial wheel (`RB`) or quick-draw stick gestures (*Spiral*, *Zigzag*, *Circle*).
-- [ ] **Village Needs & Totem Worship:** Manage Food, Wood, Housing, and Prayer; villagers dance at the Totem to generate Belief/Mana.
-- [ ] **Influence Ring & Neutral Town Conversion:** Expand your glowing border by impressing neutral villages with miracles—or terrifying them.
+- [x] **Village Needs & Totem Worship:** Manage Food, Wood, Housing, and Prayer; villagers dance at the Totem to generate Belief/Mana.
+- [x] **Influence Ring & Neutral Town Conversion:** Expand your glowing border by impressing neutral villages with miracles—or terrifying them.
 
 ## 2. Trainable Titan Creature AI
 - [ ] **Creature Selection (Wolf, Lion, Ape):** Distinct base stats for speed, strength, and curiosity.
