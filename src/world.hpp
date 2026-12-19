@@ -1,17 +1,11 @@
 #pragma once
 
+#include "god_hand.hpp"
+
 #include <cstdint>
 #include <vector>
 
 namespace bw {
-
-enum class ObjectKind {
-    Villager,
-    Tree,
-    Rock,
-    Fish,
-    Grain,
-};
 
 enum class MiracleKind {
     None,
@@ -28,11 +22,6 @@ enum class GestureKind {
     Spiral,
 };
 
-struct Vec2 {
-    float x = 0.0f;
-    float y = 0.0f;
-};
-
 struct ActiveMiracle {
     MiracleKind kind = MiracleKind::None;
     Vec2 pos{};
@@ -40,23 +29,6 @@ struct ActiveMiracle {
     float max_radius = 140.0f;
     float age = 0.0f;
     float duration = 0.75f;
-};
-
-struct WorldObject {
-    int id = 0;
-    ObjectKind kind = ObjectKind::Rock;
-    Vec2 pos{};
-    Vec2 vel{};
-    float radius = 10.0f;
-    float mass = 1.0f;
-    bool held = false;
-};
-
-struct GodHand {
-    Vec2 pos{640.0f, 360.0f};
-    Vec2 vel{0.0f, 0.0f};
-    int held_id = -1;
-    float grab_radius = 34.0f;
 };
 
 struct VillageState {
