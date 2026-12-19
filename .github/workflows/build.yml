@@ -3,8 +3,22 @@ name: Build Black & White Redux
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'AGENTS.md'
+      - 'docs/**'
+      - 'LICENSE'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'AGENTS.md'
+      - 'docs/**'
+      - 'LICENSE'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-linux:
@@ -34,6 +48,7 @@ jobs:
           path: build/black_and_white_redux
 
   build-windows:
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +69,7 @@ jobs:
           path: build/Release/
 
   build-xbox-uwp:
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
