@@ -179,6 +179,64 @@ void test_creature_miracle_learning() {
     CHECK(near(c.miracle_memory(bw::CreatureMiracle::Food).learning_progress, 1.0f));
 }
 
+void test_alignment_morphing_gold_cyan_vs_crimson_obsidian() {
+    CHECK(std::strcmp(bw::alignment_tier_name(bw::AlignmentTier::PureBenevolence), "Pure Benevolence") == 0);
+    CHECK(std::strcmp(bw::alignment_tier_name(bw::AlignmentTier::LordOfWrath), "Lord of Wrath") == 0);
+
+    // Neutral alignment keeps neutral slate/limestone and species coat
+    bw::AlignmentMorph neutral = bw::compute_alignment_morph(0.0f, bw::CreatureSpecies::Wolf);
+    CHECK(neutral.tier == bw::AlignmentTier::Neutral);
+    CHECK(near(neutral.halo_intensity, 0.0f));
+    CHECK(near(neutral.horn_intensity, 0.0f));
+    CHECK(neutral.creature_body.r == 148 && neutral.creature_body.g == 163 && neutral.creature_body.b == 184);
+
+    // Benevolent alignment morphs Hand, Temple, and Creature toward radiant gold & cyan
+    bw::AlignmentMorph good = bw::compute_alignment_morph(0.95f, bw::CreatureSpecies::Wolf);
+    CHECK(good.tier == bw::AlignmentTier::PureBenevolence);
+    CHECK(good.halo_intensity > 0.9f);
+    CHECK(near(good.horn_intensity, 0.0f));
+    CHECK(good.hand_primary.b >= 220 && good.hand_primary.g >= 200);   // Radiant cyan hand
+    CHECK(good.temple_primary.r >= 230 && good.temple_primary.g >= 190); // Radiant gold temple
+    CHECK(good.temple_accent.b >= 220 && good.temple_accent.g >= 200);   // Cyan temple spire
+    CHECK(good.creature_body.r >= 220 && good.creature_body.g >= 190);   // Golden coat
+    CHECK(good.creature_aura.b >= 220);
+    CHECK(good.temple_spire_scale > 1.4f);
+
+    // Wrathful alignment morphs Hand, Temple, and Creature toward crimson & obsidian
+    bw::AlignmentMorph evil = bw::compute_alignment_morph(-0.95f, bw::CreatureSpecies::Lion);
+    CHECK(evil.tier == bw::AlignmentTier::LordOfWrath);
+    CHECK(evil.horn_intensity > 0.9f);
+    CHECK(near(evil.halo_intensity, 0.0f));
+    CHECK(evil.hand_primary.r >= 200 && evil.hand_primary.g <= 60);     // Crimson hand
+    CHECK(evil.temple_primary.r <= 50 && evil.temple_primary.g <= 40);   // Obsidian temple
+    CHECK(evil.temple_accent.r >= 200 && evil.temple_accent.g <= 60);    // Crimson spire
+    CHECK(evil.creature_body.r <= 70 && evil.creature_body.g <= 55);     // Obsidian coat
+    CHECK(evil.creature_aura.r >= 200 && evil.creature_aura.g <= 60);    // Crimson aura
+    CHECK(evil.temple_spire_scale > 1.4f);
+}
+
+void test_creature_combat_stats_and_damage() {
+    bw::Creature wolf;
+    wolf.select_species(bw::CreatureSpecies::Wolf);
+    bw::Creature lion;
+    lion.select_species(bw::CreatureSpecies::Lion);
+
+    CHECK(lion.melee_damage() > wolf.melee_damage());
+    CHECK(wolf.attack_interval() < lion.attack_interval());
+
+    float base_dmg = wolf.melee_damage();
+    wolf.set_leash(bw::LeashKind::Aggression);
+    CHECK(wolf.melee_damage() > base_dmg);
+
+    CHECK(!wolf.take_damage(40.0f));
+    CHECK(near(wolf.hp, 60.0f));
+    CHECK(wolf.hit_flash_timer > 0.0f);
+    wolf.heal(25.0f);
+    CHECK(near(wolf.hp, 85.0f));
+    CHECK(wolf.take_damage(200.0f));
+    CHECK(near(wolf.hp, 0.0f));
+}
+
 } // namespace
 
 int main() {
@@ -187,6 +245,8 @@ int main() {
     test_curiosity_scales_learning_rate();
     test_chores_and_leash_biases();
     test_creature_miracle_learning();
+    test_alignment_morphing_gold_cyan_vs_crimson_obsidian();
+    test_creature_combat_stats_and_damage();
 
     if (g_failures == 0) {
         std::cout << "All creature tests passed.\n";

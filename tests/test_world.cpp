@@ -564,6 +564,116 @@ void test_creature_leashes_and_miracles() {
     CHECK(world.creature.miracle_memory(bw::CreatureMiracle::Fireball).cast_count >= 1);
 }
 
+void test_alignment_morphing_from_world_actions() {
+    bw::World world;
+    world.village.mana = 100.0f;
+    world.select_creature(bw::CreatureSpecies::Wolf);
+
+    CHECK(world.current_alignment_morph().tier == bw::AlignmentTier::Neutral);
+
+    // Benevolent miracles + petting shift alignment positive into gold/cyan morph
+    for (int i = 0; i < 5; ++i) {
+        CHECK(world.cast_miracle(bw::MiracleKind::HealWave, {640.0f, 360.0f}));
+    }
+    world.hand.pos = world.creature.pos;
+    CHECK(world.pet_creature());
+    CHECK(world.alignment >= 0.70f);
+    bw::AlignmentMorph good = world.current_alignment_morph();
+    CHECK(good.tier == bw::AlignmentTier::PureBenevolence);
+    CHECK(good.halo_intensity >= 0.70f);
+    CHECK(good.temple_primary.r >= 220 && good.temple_primary.g >= 190);
+    CHECK(good.hand_primary.b >= 220);
+
+    // Wrathful Fireballs + slapping shift alignment negative into crimson/obsidian morph
+    world.village.mana = 100.0f;
+    for (int i = 0; i < 9; ++i) {
+        CHECK(world.cast_miracle(bw::MiracleKind::Fireball, {220.0f, 220.0f}));
+    }
+    world.hand.pos = world.creature.pos;
+    CHECK(world.slap_creature());
+    CHECK(world.alignment <= -0.70f);
+    bw::AlignmentMorph evil = world.current_alignment_morph();
+    CHECK(evil.tier == bw::AlignmentTier::LordOfWrath);
+    CHECK(evil.horn_intensity >= 0.70f);
+    CHECK(evil.temple_primary.r <= 60 && evil.temple_primary.g <= 50);
+    CHECK(evil.hand_primary.r >= 200);
+}
+
+void test_rival_creature_duel_hand_to_hand_and_miracles() {
+    bw::World world;
+    world.init_default_objects();
+    world.village.mana = 80.0f;
+    world.select_creature(bw::CreatureSpecies::Lion);
+    world.creature.teach_miracle(bw::CreatureMiracle::Fireball);
+    world.creature.pos = {960.0f, 600.0f};
+
+    // Commanding near rival Titan engages a direct duel
+    CHECK(!world.duel.active);
+    world.command_creature_chore_at(world.rival.pos);
+    CHECK(world.duel.active);
+
+    // Step combat: Titans close in and trade hand-to-hand blows & miracles
+    float rival_hp_start = world.rival.hp;
+    float player_hp_start = world.creature.hp;
+    for (int i = 0; i < 20; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.rival.hp < rival_hp_start);
+    CHECK(world.creature.hp < player_hp_start);
+    CHECK(world.creature.miracle_memory(bw::CreatureMiracle::Fireball).cast_count >= 1);
+
+    // Direct player assistance: HealWave heals player Titan; Fireball & Slap damage rival
+    float hp_before_heal = world.creature.hp;
+    CHECK(world.cast_miracle(bw::MiracleKind::HealWave, world.creature.pos));
+    CHECK(world.creature.hp > hp_before_heal);
+
+    world.hand.pos = world.rival.pos;
+    CHECK(world.is_hand_over_rival());
+    float r_hp_before_slap = world.rival.hp;
+    CHECK(world.slap_rival());
+    CHECK(world.rival.hp < r_hp_before_slap);
+
+    // Thrown fast rock hits rival Titan
+    world.objects.push_back(bw::WorldObject{
+        999, bw::ObjectKind::Rock,
+        {world.rival.pos.x - 10.0f, world.rival.pos.y},
+        {300.0f, 0.0f}, 12.0f, 2.6f, false});
+    float r_hp_before_rock = world.rival.hp;
+    world.step(0.05f);
+    CHECK(world.rival.hp < r_hp_before_rock);
+
+    // Finish rival with Fireballs -> PlayerVictory rewards mana, influence, & heals Titan
+    float inf_before = world.village.influence_radius;
+    while (!world.rival.defeated) {
+        world.village.mana = 50.0f;
+        world.cast_miracle(bw::MiracleKind::Fireball, world.rival.pos);
+    }
+    CHECK(world.rival.defeated);
+    CHECK(!world.duel.active);
+    CHECK(world.duel.duels_won == 1);
+    CHECK(world.duel.last_outcome == bw::DuelOutcome::PlayerVictory);
+    CHECK(near(world.creature.hp, world.creature.max_hp));
+    CHECK(world.village.influence_radius > inf_before);
+
+    // Stepping past respawn delay spawns the next rival Titan
+    for (int i = 0; i < 110; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(!world.rival.defeated);
+    CHECK(near(world.rival.hp, world.rival.max_hp));
+
+    // Rival victory recovery path: player Titan recovers 50% HP at Totem without softlock
+    world.engage_duel();
+    world.creature.hp = 5.0f;
+    world.rival.pos = {world.creature.pos.x + 15.0f, world.creature.pos.y};
+    world.rival.attack_cooldown = 0.0f;
+    world.step(0.05f);
+    CHECK(!world.duel.active);
+    CHECK(world.duel.duels_lost == 1);
+    CHECK(world.duel.last_outcome == bw::DuelOutcome::RivalVictory);
+    CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
+}
+
 } // namespace
 
 int main() {
@@ -585,6 +695,8 @@ int main() {
     test_creature_selection_and_pet_vs_slap_loop();
     test_creature_chores_water_chop_heal_guard();
     test_creature_leashes_and_miracles();
+    test_alignment_morphing_from_world_actions();
+    test_rival_creature_duel_hand_to_hand_and_miracles();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

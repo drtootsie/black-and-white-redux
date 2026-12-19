@@ -6,14 +6,130 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace bw {
+
+struct RgbColor {
+    uint8_t r = 255;
+    uint8_t g = 255;
+    uint8_t b = 255;
+};
+
+enum class AlignmentTier {
+    PureBenevolence,
+    Benevolent,
+    Neutral,
+    Wrathful,
+    LordOfWrath,
+};
+
+struct AlignmentMorph {
+    AlignmentTier tier = AlignmentTier::Neutral;
+    float good_factor = 0.0f;
+    float evil_factor = 0.0f;
+    RgbColor hand_primary{};
+    RgbColor hand_accent{};
+    RgbColor temple_primary{};
+    RgbColor temple_accent{};
+    RgbColor creature_body{};
+    RgbColor creature_aura{};
+    float halo_intensity = 0.0f;
+    float horn_intensity = 0.0f;
+    float temple_spire_scale = 1.0f;
+};
 
 enum class CreatureSpecies {
     Wolf,
     Lion,
     Ape,
 };
+
+inline RgbColor lerp_rgb(RgbColor a, RgbColor b, float t) {
+    float clamped = std::clamp(t, 0.0f, 1.0f);
+    auto lerp_chan = [clamped](uint8_t ca, uint8_t cb) -> uint8_t {
+        float v = static_cast<float>(ca) + (static_cast<float>(cb) - static_cast<float>(ca)) * clamped;
+        return static_cast<uint8_t>(std::clamp(std::round(v), 0.0f, 255.0f));
+    };
+    return {lerp_chan(a.r, b.r), lerp_chan(a.g, b.g), lerp_chan(a.b, b.b)};
+}
+
+inline AlignmentTier alignment_tier_for(float alignment) {
+    if (alignment >= 0.70f) return AlignmentTier::PureBenevolence;
+    if (alignment >= 0.20f) return AlignmentTier::Benevolent;
+    if (alignment <= -0.70f) return AlignmentTier::LordOfWrath;
+    if (alignment <= -0.20f) return AlignmentTier::Wrathful;
+    return AlignmentTier::Neutral;
+}
+
+inline const char* alignment_tier_name(AlignmentTier tier) {
+    switch (tier) {
+    case AlignmentTier::PureBenevolence: return "Pure Benevolence";
+    case AlignmentTier::Benevolent:      return "Benevolent";
+    case AlignmentTier::Neutral:         return "Neutral";
+    case AlignmentTier::Wrathful:        return "Wrathful";
+    case AlignmentTier::LordOfWrath:     return "Lord of Wrath";
+    }
+    return "Neutral";
+}
+
+inline RgbColor species_base_color(CreatureSpecies species) {
+    switch (species) {
+    case CreatureSpecies::Wolf: return {148, 163, 184};
+    case CreatureSpecies::Lion: return {234, 179, 8};
+    case CreatureSpecies::Ape:  return {180, 120, 72};
+    }
+    return {148, 163, 184};
+}
+
+inline AlignmentMorph compute_alignment_morph(float alignment, CreatureSpecies species) {
+    float a = std::clamp(alignment, -1.0f, 1.0f);
+    float good_t = std::max(0.0f, a);
+    float evil_t = std::max(0.0f, -a);
+
+    constexpr RgbColor kNeutralHandPrimary{203, 213, 225};
+    constexpr RgbColor kNeutralHandAccent{148, 163, 184};
+    constexpr RgbColor kNeutralTemplePrimary{168, 162, 158};
+    constexpr RgbColor kNeutralTempleAccent{120, 113, 108};
+    constexpr RgbColor kNeutralAura{148, 163, 184};
+
+    // Radiant Gold & Cyan palette for benevolent acts
+    constexpr RgbColor kGoodGold{255, 215, 64};
+    constexpr RgbColor kGoodCyan{56, 225, 255};
+    constexpr RgbColor kGoodCreatureGold{255, 224, 102};
+
+    // Crimson & Obsidian palette for wrathful acts
+    constexpr RgbColor kEvilCrimson{225, 29, 46};
+    constexpr RgbColor kEvilObsidian{28, 20, 32};
+    constexpr RgbColor kEvilCreatureObsidian{38, 26, 38};
+
+    AlignmentMorph morph{};
+    morph.tier = alignment_tier_for(a);
+    morph.good_factor = good_t;
+    morph.evil_factor = evil_t;
+
+    RgbColor base_coat = species_base_color(species);
+    if (good_t >= evil_t) {
+        morph.hand_primary = lerp_rgb(kNeutralHandPrimary, kGoodCyan, good_t);
+        morph.hand_accent = lerp_rgb(kNeutralHandAccent, kGoodGold, good_t);
+        morph.temple_primary = lerp_rgb(kNeutralTemplePrimary, kGoodGold, good_t);
+        morph.temple_accent = lerp_rgb(kNeutralTempleAccent, kGoodCyan, good_t);
+        morph.creature_body = lerp_rgb(base_coat, kGoodCreatureGold, good_t * 0.85f);
+        morph.creature_aura = lerp_rgb(kNeutralAura, kGoodCyan, good_t);
+    } else {
+        morph.hand_primary = lerp_rgb(kNeutralHandPrimary, kEvilCrimson, evil_t);
+        morph.hand_accent = lerp_rgb(kNeutralHandAccent, kEvilObsidian, evil_t);
+        morph.temple_primary = lerp_rgb(kNeutralTemplePrimary, kEvilObsidian, evil_t);
+        morph.temple_accent = lerp_rgb(kNeutralTempleAccent, kEvilCrimson, evil_t);
+        morph.creature_body = lerp_rgb(base_coat, kEvilCreatureObsidian, evil_t * 0.90f);
+        morph.creature_aura = lerp_rgb(kNeutralAura, kEvilCrimson, evil_t);
+    }
+
+    morph.halo_intensity = good_t;
+    morph.horn_intensity = evil_t;
+    morph.temple_spire_scale = 1.0f + 0.55f * std::max(good_t, evil_t);
+    return morph;
+}
 
 struct CreatureStats {
     float speed = 1.0f;
@@ -71,12 +187,19 @@ struct Creature {
     static constexpr float kDefaultHabitDuration = 3.5f;
     static constexpr float kChoreCooldown = 2.5f;
     static constexpr float kMiracleCooldown = 6.0f;
+    static constexpr float kBaseMaxHp = 100.0f;
+    static constexpr float kBaseAttackCooldown = 0.95f;
 
     CreatureSpecies species = CreatureSpecies::Wolf;
     CreatureStats stats{1.35f, 0.90f, 1.00f};
     Vec2 pos{520.0f, 420.0f};
     Vec2 vel{0.0f, 0.0f};
     float radius = 22.0f;
+    float hp = kBaseMaxHp;
+    float max_hp = kBaseMaxHp;
+    float attack_cooldown = 0.0f;
+    float hit_flash_timer = 0.0f;
+    int duel_wins = 0;
 
     CreatureHabit current_habit = CreatureHabit::ExploreWilds;
     LeashKind leash = LeashKind::None;
@@ -184,6 +307,25 @@ struct Creature {
 
     float learning_multiplier() const {
         return stats.curiosity * (leash == LeashKind::Learning ? 2.0f : 1.0f);
+    }
+
+    float melee_damage() const {
+        float leash_mult = (leash == LeashKind::Aggression) ? 1.25f : 1.0f;
+        return 12.0f * stats.strength * leash_mult;
+    }
+
+    float attack_interval() const {
+        return kBaseAttackCooldown / std::max(0.6f, stats.speed);
+    }
+
+    void heal(float amount) {
+        hp = std::min(max_hp, hp + std::max(0.0f, amount));
+    }
+
+    bool take_damage(float amount) {
+        hp = std::max(0.0f, hp - std::max(0.0f, amount));
+        hit_flash_timer = 0.35f;
+        return hp <= 0.0f;
     }
 
     const HabitMemory& memory_for(CreatureHabit h) const {
