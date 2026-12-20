@@ -674,6 +674,68 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_elemental_combos() {
+    // 1. LightningBolt name, cost, alignment, and direct strike
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt) > 0.0f);
+
+    bw::World world;
+    world.village.mana = 60.0f;
+    world.rival.pos = {950.0f, 500.0f};
+    float rival_hp_before = world.rival.hp;
+
+    // RainCloud leaves a wet zone at {860, 500}
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {860.0f, 500.0f}));
+    CHECK(world.wet_zones.size() == 1);
+    CHECK(world.is_pos_wet({860.0f, 500.0f}));
+    CHECK(world.is_pos_wet(world.rival.pos));
+
+    // Cast LightningBolt outside direct strike radius of rival (150px away from rival at 800, 500),
+    // but overlapping the WetZone at {860, 500}: lightning chains across rain-soaked ground to hit rival!
+    size_t miracles_before = world.active_miracles.size();
+    CHECK(world.cast_miracle(bw::MiracleKind::LightningBolt, {800.0f, 500.0f}));
+    CHECK(world.rival.hp < rival_hp_before);
+    CHECK(world.active_miracles.size() >= miracles_before + 2); // Direct + chained WetZone arc
+
+    // Wet zone expires after its timer
+    for (int i = 0; i < 90; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.wet_zones.empty());
+
+    // 2. Fireball ignites forests and spreads with wind; RainCloud extinguishes fire
+    bw::World fire_world;
+    fire_world.village.mana = 60.0f;
+    fire_world.wind = {40.0f, 0.0f}; // Blowing +X (east)
+    // Source tree at x=400, downwind tree at x=550 (dist=150 <= 115+60=175), upwind tree at x=250 (dist=150 > 115)
+    fire_world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Tree, {400.0f, 360.0f}, {}, 16.0f, 2.2f, false});
+    fire_world.objects.push_back(bw::WorldObject{2, bw::ObjectKind::Tree, {550.0f, 360.0f}, {}, 16.0f, 2.2f, false});
+    fire_world.objects.push_back(bw::WorldObject{3, bw::ObjectKind::Tree, {250.0f, 360.0f}, {}, 16.0f, 2.2f, false});
+
+    // Fireball at {400, 360} ignites source tree (trees at 550 & 250 are 150px away, within 180px blast? Use 190px!)
+    fire_world.objects[1].pos.x = 560.0f; // 160px east of 400 (downwind reach 175px)
+    fire_world.objects[2].pos.x = 240.0f; // 160px west of 400 (upwind reach 115px)
+    // Cast Fireball slightly west? No, put Fireball at {400, 360} and make blast ignite only source tree by placing others at 165px:
+    // Wait: kBlastRadius is 180.0f, so place source at 400, and cast Fireball at 500? No, cast at 400 with others at 185?
+    // 185 > 175. Let's cast Fireball at {320, 360}: distance to 400 is 80 (<180), distance to 560 is 240 (>180), distance to 240 is 80...
+    // Better: cast Fireball at {400, 220}: distance to {400, 360} is 140 (<180), distance to {560, 360} is sqrt(160^2+140^2)=212 (>180), distance to {240, 360} is 212 (>180)!
+    CHECK(fire_world.cast_miracle(bw::MiracleKind::Fireball, {400.0f, 220.0f}));
+    CHECK(fire_world.objects[0].burn_timer > 0.0f);
+    CHECK(near(fire_world.objects[1].burn_timer, 0.0f));
+    CHECK(near(fire_world.objects[2].burn_timer, 0.0f));
+
+    // Step 1.0s: fire spreads downwind to {560, 360} but NOT upwind to {240, 360}
+    for (int i = 0; i < 10; ++i) {
+        fire_world.step(0.1f);
+    }
+    CHECK(fire_world.objects[1].burn_timer > 0.0f);
+    CHECK(near(fire_world.objects[2].burn_timer, 0.0f));
+
+    // RainCloud over {560, 360} extinguishes the burning tree
+    CHECK(fire_world.cast_miracle(bw::MiracleKind::RainCloud, {560.0f, 360.0f}));
+    CHECK(near(fire_world.objects[1].burn_timer, 0.0f));
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +759,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_elemental_combos();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
