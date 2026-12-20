@@ -14,6 +14,8 @@ enum class MiracleKind {
     RainCloud,
     Fireball,
     HealWave,
+    ForestGrowth,
+    ShieldDome,
 };
 
 enum class GestureKind {
@@ -47,6 +49,9 @@ struct VillageState {
     float influence_radius = 220.0f;
     bool gate_guarded = false;
     float gate_defense = 0.0f; // 0..100; rises while creature guards the village gate
+    Vec2 shield_pos{640.0f, 360.0f};
+    float shield_radius = 160.0f;
+    float shield_timer = 0.0f;
 };
 
 enum class DuelOutcome {
@@ -255,6 +260,9 @@ public:
 
     /// Returns true if the given world position lies inside the village's glowing influence ring.
     bool is_within_influence(Vec2 p) const;
+
+    /// Returns true if the given world position is protected by an active Shield Dome.
+    bool is_shielded(Vec2 p) const;
 
     /// Returns the nearest grabbable object under the hand, or nullptr if none in range.
     const WorldObject* find_nearest_grabbable() const;

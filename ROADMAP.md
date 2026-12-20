@@ -17,7 +17,7 @@ Inspired by *Black & White* (2001) and *Black & White 2*.
 
 ## 3. Moral Alignment & Miracles
 - [x] **Good vs. Evil Alignment Morphing:** Benevolent actions turn your God Hand, Temple, and Creature radiant gold/cyan; wrathful acts turn them crimson/obsidian.
-- [ ] **Benevolent Miracles:** *Rain Cloud*, *Food Bounty*, *Forest Growth*, *Heal Wave*, *Shield Dome*.
+- [x] **Benevolent Miracles:** *Rain Cloud*, *Food Bounty*, *Forest Growth*, *Heal Wave*, *Shield Dome*.
 - [ ] **Wrathful Miracles:** *Fireball*, *Lightning Bolt*, *Megablast*, *Plague*, *Creature Rage*.
 - [ ] **Elemental Physics Combos (*Zelda: BotW*):** Lightning chains across rain-soaked ground; Fireballs ignite forests and spread with wind.
 - [ ] **Creature Trait Boons (*Hades*):** Unlockable passive Titan traits (*Sunlit Fur*, *Storm Claws*) earned between islands.

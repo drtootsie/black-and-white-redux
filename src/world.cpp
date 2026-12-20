@@ -218,6 +218,10 @@ void World::step_village(float dt) {
             kMaxInfluenceRadius);
     }
 
+    if (village.shield_timer > 0.0f) {
+        village.shield_timer = std::max(0.0f, village.shield_timer - dt);
+    }
+
     for (auto& town : neutral_towns) {
         if (town.converted) continue;
         if (is_within_influence(town.pos)) {
@@ -232,10 +236,14 @@ MiracleKind World::select_wheel_miracle(Vec2 stick_input, MiracleKind fallback) 
     if (mag_sq < 0.35f * 0.35f) {
         return fallback;
     }
-    if (std::abs(stick_input.y) >= std::abs(stick_input.x)) {
-        return stick_input.y < 0.0f ? MiracleKind::FoodBounty : MiracleKind::Fireball;
-    }
-    return stick_input.x >= 0.0f ? MiracleKind::RainCloud : MiracleKind::HealWave;
+    constexpr float kPi = 3.14159265f;
+    float deg = std::atan2(stick_input.y, stick_input.x) * (180.0f / kPi);
+    if (deg >= -112.5f && deg <= -67.5f) return MiracleKind::FoodBounty;
+    if (deg > -67.5f && deg <= -22.5f)   return MiracleKind::ForestGrowth;
+    if (deg > -22.5f && deg <= 45.0f)    return MiracleKind::RainCloud;
+    if (deg > 45.0f && deg <= 135.0f)    return MiracleKind::Fireball;
+    if (deg < -112.5f && deg > -157.5f)  return MiracleKind::ShieldDome;
+    return MiracleKind::HealWave;
 }
 
 GestureKind World::recognize_gesture(const std::vector<Vec2>& points) {
@@ -339,22 +347,26 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
 
 float World::miracle_mana_cost(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return 4.0f;
-    case MiracleKind::RainCloud:  return 4.0f;
-    case MiracleKind::Fireball:   return 6.0f;
-    case MiracleKind::HealWave:   return 4.0f;
-    case MiracleKind::None:       return 0.0f;
+    case MiracleKind::FoodBounty:   return 4.0f;
+    case MiracleKind::RainCloud:    return 4.0f;
+    case MiracleKind::Fireball:     return 6.0f;
+    case MiracleKind::HealWave:     return 4.0f;
+    case MiracleKind::ForestGrowth: return 5.0f;
+    case MiracleKind::ShieldDome:   return 6.0f;
+    case MiracleKind::None:         return 0.0f;
     }
     return 0.0f;
 }
 
 const char* World::miracle_name(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return "Food Bounty";
-    case MiracleKind::RainCloud:  return "Rain Cloud";
-    case MiracleKind::Fireball:   return "Fireball";
-    case MiracleKind::HealWave:   return "Heal Wave";
-    case MiracleKind::None:       return "None";
+    case MiracleKind::FoodBounty:   return "Food Bounty";
+    case MiracleKind::RainCloud:    return "Rain Cloud";
+    case MiracleKind::Fireball:     return "Fireball";
+    case MiracleKind::HealWave:     return "Heal Wave";
+    case MiracleKind::ForestGrowth: return "Forest Growth";
+    case MiracleKind::ShieldDome:   return "Shield Dome";
+    case MiracleKind::None:         return "None";
     }
     return "None";
 }
@@ -417,6 +429,9 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
             float d = std::sqrt(dx * dx + dy * dy);
             if (d < kBlastRadius) {
                 float falloff = 1.0f - (d / kBlastRadius);
+                if (is_shielded(obj.pos)) {
+                    falloff *= 0.5f;
+                }
                 float speed = (480.0f * falloff) / std::max(0.5f, obj.mass);
                 float nx = d > 1e-3f ? dx / d : 1.0f;
                 float ny = d > 1e-3f ? dy / d : 0.0f;
@@ -463,6 +478,36 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         break;
     }
+    case MiracleKind::ForestGrowth: {
+        alignment = clamp_f(alignment + 0.18f, -1.0f, 1.0f);
+        const Vec2 offsets[3] = {
+            {-20.0f, -8.0f},
+            {20.0f, -8.0f},
+            {0.0f, 18.0f},
+        };
+        for (const auto& off : offsets) {
+            Vec2 tree_pos{
+                clamp_f(px + off.x, 12.0f, kWidth - 12.0f),
+                clamp_f(py + off.y, 12.0f, kHeight - 12.0f),
+            };
+            objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
+                tree_pos, {0.0f, 0.0f}, 16.0f, 2.2f, false});
+        }
+        if (is_within_influence(origin)) {
+            village.wood = clamp_f(village.wood + 6.0f, 0.0f, 100.0f);
+        }
+        break;
+    }
+    case MiracleKind::ShieldDome:
+        alignment = clamp_f(alignment + 0.18f, -1.0f, 1.0f);
+        village.shield_pos = origin;
+        village.shield_radius = 160.0f;
+        village.shield_timer = 10.0f;
+        village.gate_defense = clamp_f(village.gate_defense + 20.0f, 0.0f, 100.0f);
+        if (dist_between(origin, creature.pos) <= village.shield_radius) {
+            creature.heal(10.0f);
+        }
+        break;
     case MiracleKind::None:
         return false;
     }
@@ -480,6 +525,8 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
             } else {
                 if (kind == MiracleKind::HealWave) {
                     town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);
+                } else if (kind == MiracleKind::ShieldDome) {
+                    town.fear = clamp_f(town.fear - 15.0f, 0.0f, 100.0f);
                 }
                 town.belief = clamp_f(town.belief + 35.0f, 0.0f, 100.0f);
             }
@@ -539,6 +586,11 @@ MiracleKind World::finish_gesture() {
         return m;
     }
     return MiracleKind::None;
+}
+
+bool World::is_shielded(Vec2 p) const {
+    return village.shield_timer > 0.0f &&
+           dist_between(p, village.shield_pos) <= village.shield_radius;
 }
 
 bool World::is_within_influence(Vec2 p) const {
@@ -1174,6 +1226,9 @@ void World::step_duel(float dt) {
                 if (village.gate_guarded && village.gate_defense > 10.0f) {
                     dmg *= 0.75f;
                 }
+                if (is_shielded(creature.pos)) {
+                    dmg *= 0.5f;
+                }
                 creature.take_damage(dmg);
                 creature.vel.x -= nx * 130.0f;
                 creature.vel.y -= ny * 130.0f;
@@ -1201,7 +1256,8 @@ void World::step_duel(float dt) {
                     MiracleKind::HealWave, rival.pos, 12.0f, 110.0f, 0.0f, 0.65f});
                 rival.miracle_cooldown = 7.5f;
             } else if (dist <= 260.0f) {
-                creature.take_damage(14.0f);
+                float dmg = is_shielded(creature.pos) ? 7.0f : 14.0f;
+                creature.take_damage(dmg);
                 float dx = creature.pos.x - rival.pos.x;
                 float dy = creature.pos.y - rival.pos.y;
                 float d = std::sqrt(dx * dx + dy * dy);

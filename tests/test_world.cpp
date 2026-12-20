@@ -674,6 +674,67 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_benevolent_forest_growth_and_shield_dome() {
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::ForestGrowth), "Forest Growth") == 0);
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::ShieldDome), "Shield Dome") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::ForestGrowth), 5.0f));
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::ShieldDome), 6.0f));
+
+    // Diagonal wheel slots select ForestGrowth (up-right) and ShieldDome (up-left)
+    CHECK(bw::World::select_wheel_miracle({0.707f, -0.707f}) == bw::MiracleKind::ForestGrowth);
+    CHECK(bw::World::select_wheel_miracle({-0.707f, -0.707f}) == bw::MiracleKind::ShieldDome);
+
+    bw::World world;
+    world.init_default_objects();
+    world.village.mana = 50.0f;
+    world.village.wood = 20.0f;
+    world.alignment = 0.0f;
+
+    int trees_before = 0;
+    for (const auto& obj : world.objects) {
+        if (obj.kind == bw::ObjectKind::Tree) ++trees_before;
+    }
+
+    // ForestGrowth spawns 3 trees, shifts alignment positive, and boosts village wood within influence
+    CHECK(world.cast_miracle(bw::MiracleKind::ForestGrowth, {640.0f, 360.0f}));
+    int trees_after = 0;
+    for (const auto& obj : world.objects) {
+        if (obj.kind == bw::ObjectKind::Tree) ++trees_after;
+    }
+    CHECK(trees_after == trees_before + 3);
+    CHECK(world.alignment > 0.1f);
+    CHECK(world.village.wood > 20.0f);
+
+    // ShieldDome activates protective barrier, boosts gate_defense, heals creature inside, and halves duel damage
+    world.creature.pos = {640.0f, 360.0f};
+    world.creature.hp = 60.0f;
+    float def_before = world.village.gate_defense;
+    CHECK(!world.is_shielded(world.creature.pos));
+    CHECK(world.cast_miracle(bw::MiracleKind::ShieldDome, {640.0f, 360.0f}));
+    CHECK(world.village.shield_timer > 9.0f);
+    CHECK(world.is_shielded(world.creature.pos));
+    CHECK(world.village.gate_defense > def_before);
+    CHECK(world.creature.hp > 60.0f);
+
+    // ShieldDome halves rival melee damage when creature is inside the dome
+    world.engage_duel();
+    world.rival.pos = {world.creature.pos.x + 15.0f, world.creature.pos.y};
+    world.rival.attack_cooldown = 0.0f;
+    world.creature.attack_cooldown = 5.0f; // prevent player counterattack from ending duel
+    float hp_before_hit = world.creature.hp;
+    world.step_duel(0.05f);
+    float shielded_dmg = hp_before_hit - world.creature.hp;
+    CHECK(shielded_dmg > 0.0f);
+    CHECK(shielded_dmg < world.rival.melee_damage() * 0.6f);
+
+    // ShieldDome decays over time and expires
+    for (int i = 0; i < 110; ++i) {
+        world.step_village(0.1f);
+    }
+    CHECK(near(world.village.shield_timer, 0.0f));
+    CHECK(!world.is_shielded(world.creature.pos));
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +758,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_benevolent_forest_growth_and_shield_dome();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

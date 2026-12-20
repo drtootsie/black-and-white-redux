@@ -40,11 +40,13 @@ SDL_Color color_for_object(bw::ObjectKind kind) {
 
 SDL_Color color_for_miracle(bw::MiracleKind kind) {
     switch (kind) {
-    case bw::MiracleKind::FoodBounty: return {250, 204, 21, 255};
-    case bw::MiracleKind::RainCloud:  return {56, 189, 248, 255};
-    case bw::MiracleKind::Fireball:   return {239, 68, 68, 255};
-    case bw::MiracleKind::HealWave:   return {52, 211, 153, 255};
-    case bw::MiracleKind::None:       return {255, 255, 255, 255};
+    case bw::MiracleKind::FoodBounty:   return {250, 204, 21, 255};
+    case bw::MiracleKind::RainCloud:    return {56, 189, 248, 255};
+    case bw::MiracleKind::Fireball:     return {239, 68, 68, 255};
+    case bw::MiracleKind::HealWave:     return {52, 211, 153, 255};
+    case bw::MiracleKind::ForestGrowth: return {34, 197, 94, 255};
+    case bw::MiracleKind::ShieldDome:   return {96, 165, 250, 255};
+    case bw::MiracleKind::None:         return {255, 255, 255, 255};
     }
     return {255, 255, 255, 255};
 }
@@ -561,6 +563,16 @@ int main(int argc, char* argv[]) {
             draw_circle_outline(renderer, static_cast<int>(world.duel.clash_pos.x), static_cast<int>(world.duel.clash_pos.y), clash_r);
         }
 
+        // Active Shield Dome barrier
+        if (world.village.shield_timer > 0.0f) {
+            int sx = static_cast<int>(world.village.shield_pos.x);
+            int sy = static_cast<int>(world.village.shield_pos.y);
+            int sr = static_cast<int>(world.village.shield_radius);
+            SDL_SetRenderDrawColor(renderer, 96, 165, 250, 255);
+            draw_circle_outline(renderer, sx, sy, sr);
+            draw_circle_outline(renderer, sx, sy, sr - 4);
+        }
+
         // Active miracle shockwaves
         for (const auto& m : world.active_miracles) {
             SDL_Color mc = color_for_miracle(m.kind);
@@ -589,11 +601,14 @@ int main(int argc, char* argv[]) {
             draw_circle_outline(renderer, hx, hy, kWheelRadius);
 
             struct WheelSlot { bw::MiracleKind kind; int dx; int dy; };
+            const int kDiag = static_cast<int>(kWheelRadius * 0.7071f);
             const WheelSlot slots[] = {
                 {bw::MiracleKind::FoodBounty, 0, -kWheelRadius},
+                {bw::MiracleKind::ForestGrowth, kDiag, -kDiag},
                 {bw::MiracleKind::RainCloud, kWheelRadius, 0},
                 {bw::MiracleKind::Fireball, 0, kWheelRadius},
                 {bw::MiracleKind::HealWave, -kWheelRadius, 0},
+                {bw::MiracleKind::ShieldDome, -kDiag, -kDiag},
             };
             for (const auto& slot : slots) {
                 bool affordable = world.can_cast_miracle(slot.kind);
