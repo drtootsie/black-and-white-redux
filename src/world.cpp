@@ -133,6 +133,14 @@ void World::step(float dt) {
             [](const ActiveMiracle& m) { return m.age >= m.duration; }),
         active_miracles.end());
 
+    for (auto& rz : rain_zones) {
+        rz.remaining -= dt;
+    }
+    rain_zones.erase(
+        std::remove_if(rain_zones.begin(), rain_zones.end(),
+            [](const RainSoakedZone& rz) { return rz.remaining <= 0.0f; }),
+        rain_zones.end());
+
     step_village(dt);
 }
 
@@ -339,22 +347,24 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
 
 float World::miracle_mana_cost(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return 4.0f;
-    case MiracleKind::RainCloud:  return 4.0f;
-    case MiracleKind::Fireball:   return 6.0f;
-    case MiracleKind::HealWave:   return 4.0f;
-    case MiracleKind::None:       return 0.0f;
+    case MiracleKind::FoodBounty:    return 4.0f;
+    case MiracleKind::RainCloud:     return 4.0f;
+    case MiracleKind::Fireball:      return 6.0f;
+    case MiracleKind::HealWave:      return 4.0f;
+    case MiracleKind::LightningBolt: return 7.0f;
+    case MiracleKind::None:          return 0.0f;
     }
     return 0.0f;
 }
 
 const char* World::miracle_name(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return "Food Bounty";
-    case MiracleKind::RainCloud:  return "Rain Cloud";
-    case MiracleKind::Fireball:   return "Fireball";
-    case MiracleKind::HealWave:   return "Heal Wave";
-    case MiracleKind::None:       return "None";
+    case MiracleKind::FoodBounty:    return "Food Bounty";
+    case MiracleKind::RainCloud:     return "Rain Cloud";
+    case MiracleKind::Fireball:      return "Fireball";
+    case MiracleKind::HealWave:      return "Heal Wave";
+    case MiracleKind::LightningBolt: return "Lightning Bolt";
+    case MiracleKind::None:          return "None";
     }
     return "None";
 }
@@ -392,6 +402,7 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         alignment = clamp_f(alignment + 0.15f, -1.0f, 1.0f);
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
             origin, {0.0f, 0.0f}, 16.0f, 2.2f, false});
+        rain_zones.push_back(RainSoakedZone{origin, 150.0f, 12.0f});
         if (is_within_influence(origin)) {
             village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
         }
@@ -463,6 +474,86 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         break;
     }
+    case MiracleKind::LightningBolt: {
+        alignment = clamp_f(alignment - 0.22f, -1.0f, 1.0f);
+        constexpr float kStrikeRadius = 110.0f;
+        constexpr float kChainSnapMargin = 20.0f;
+
+        auto shock_objects_in_radius = [&](Vec2 center, float radius, float impulse) {
+            for (auto& obj : objects) {
+                if (obj.held) continue;
+                float dx = obj.pos.x - center.x;
+                float dy = obj.pos.y - center.y;
+                float d = std::sqrt(dx * dx + dy * dy);
+                if (d < radius) {
+                    float falloff = 1.0f - (d / radius);
+                    float speed = (impulse * std::max(0.35f, falloff)) / std::max(0.5f, obj.mass);
+                    float nx = d > 1e-3f ? dx / d : 1.0f;
+                    float ny = d > 1e-3f ? dy / d : 0.0f;
+                    obj.vel.x += nx * speed;
+                    obj.vel.y += ny * speed;
+                    obj.vz += (110.0f * std::max(0.3f, falloff)) / std::max(0.6f, obj.mass);
+                }
+            }
+        };
+
+        shock_objects_in_radius(origin, kStrikeRadius, 380.0f);
+        if (!rival.defeated && dist_between(rival.pos, origin) <= kStrikeRadius) {
+            rival.take_damage(24.0f);
+            duel.clash_timer = 0.35f;
+            duel.clash_pos = rival.pos;
+            engage_duel();
+            resolve_duel_outcome();
+        }
+
+        // Elemental Combo (Zelda: BotW): Lightning chains across connected rain-soaked ground.
+        std::vector<bool> energized(rain_zones.size(), false);
+        std::vector<size_t> queue;
+        for (size_t i = 0; i < rain_zones.size(); ++i) {
+            if (dist_between(origin, rain_zones[i].pos) <= rain_zones[i].radius + 45.0f) {
+                energized[i] = true;
+                queue.push_back(i);
+            }
+        }
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const auto& curr = rain_zones[queue[head]];
+            for (size_t j = 0; j < rain_zones.size(); ++j) {
+                if (energized[j]) continue;
+                float reach = curr.radius + rain_zones[j].radius + kChainSnapMargin;
+                if (dist_between(curr.pos, rain_zones[j].pos) <= reach) {
+                    energized[j] = true;
+                    queue.push_back(j);
+                }
+            }
+        }
+
+        bool rival_chained = false;
+        for (size_t idx : queue) {
+            const auto& rz = rain_zones[idx];
+            active_miracles.push_back(ActiveMiracle{
+                MiracleKind::LightningBolt, rz.pos, 16.0f, rz.radius, 0.0f, 0.65f});
+            shock_objects_in_radius(rz.pos, rz.radius, 320.0f);
+
+            if (!rival.defeated && !rival_chained && dist_between(rival.pos, rz.pos) <= rz.radius) {
+                rival_chained = true;
+                rival.take_damage(18.0f);
+                duel.clash_timer = 0.45f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+
+            for (auto& town : neutral_towns) {
+                if (town.converted) continue;
+                if (dist_between(town.pos, rz.pos) <= rz.radius + town.radius) {
+                    town.fear = clamp_f(town.fear + 25.0f, 0.0f, 100.0f);
+                    town.belief = clamp_f(town.belief + 30.0f, 0.0f, 100.0f);
+                    try_convert_town(town, village);
+                }
+            }
+        }
+        break;
+    }
     case MiracleKind::None:
         return false;
     }
@@ -474,7 +565,7 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         float dx = town.pos.x - origin.x;
         float dy = town.pos.y - origin.y;
         if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
-            if (kind == MiracleKind::Fireball) {
+            if (kind == MiracleKind::Fireball || kind == MiracleKind::LightningBolt) {
                 town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
                 town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
             } else {

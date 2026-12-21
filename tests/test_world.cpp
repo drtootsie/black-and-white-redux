@@ -674,6 +674,46 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_rain_chain_combo() {
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt), 7.0f));
+
+    // Direct LightningBolt without rain zones: shifts alignment negative, shocks nearby object, spares distant rival
+    bw::World direct_world;
+    direct_world.village.mana = 30.0f;
+    direct_world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Rock, {340.0f, 300.0f}, {}, 10.0f, 1.0f, false});
+    direct_world.rival.pos = {700.0f, 300.0f};
+    float rival_hp_before = direct_world.rival.hp;
+    CHECK(direct_world.cast_miracle(bw::MiracleKind::LightningBolt, {300.0f, 300.0f}));
+    CHECK(direct_world.alignment < 0.0f);
+    CHECK(direct_world.objects[0].vel.x > 50.0f);
+    CHECK(near(direct_world.rival.hp, rival_hp_before));
+
+    // Elemental Combo: Two overlapping RainCloud zones bridge a 400px gap to shock distant rival Titan
+    bw::World combo_world;
+    combo_world.village.mana = 40.0f;
+    combo_world.rival.pos = {700.0f, 300.0f};
+    combo_world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Rock, {690.0f, 340.0f}, {}, 10.0f, 1.0f, false});
+
+    CHECK(combo_world.cast_miracle(bw::MiracleKind::RainCloud, {340.0f, 300.0f}));
+    CHECK(combo_world.cast_miracle(bw::MiracleKind::RainCloud, {590.0f, 300.0f}));
+    CHECK(combo_world.rain_zones.size() == 2);
+
+    float combo_rival_hp_before = combo_world.rival.hp;
+    CHECK(combo_world.cast_miracle(bw::MiracleKind::LightningBolt, {300.0f, 300.0f}));
+    // Lightning chains from zone 1 -> zone 2 -> shocks distant rock & damages distant rival
+    CHECK(combo_world.rival.hp < combo_rival_hp_before);
+    CHECK(combo_world.objects[0].vel.y > 40.0f);
+    // Active miracles include the primary strike + 2 chained zone arcs
+    CHECK(combo_world.active_miracles.size() >= 3);
+
+    // Rain-soaked zones expire after their duration
+    bw::World decay_world;
+    decay_world.rain_zones.push_back(bw::RainSoakedZone{{200.0f, 200.0f}, 150.0f, 1.0f});
+    decay_world.step(1.1f);
+    CHECK(decay_world.rain_zones.empty());
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +737,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_rain_chain_combo();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
