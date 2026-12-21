@@ -133,6 +133,22 @@ void World::step(float dt) {
             [](const ActiveMiracle& m) { return m.age >= m.duration; }),
         active_miracles.end());
 
+    for (auto& wz : wet_zones) {
+        wz.age += dt;
+    }
+    wet_zones.erase(
+        std::remove_if(wet_zones.begin(), wet_zones.end(),
+            [](const WetZone& wz) { return wz.age >= wz.duration; }),
+        wet_zones.end());
+
+    for (auto& arc : lightning_arcs) {
+        arc.age += dt;
+    }
+    lightning_arcs.erase(
+        std::remove_if(lightning_arcs.begin(), lightning_arcs.end(),
+            [](const LightningArc& arc) { return arc.age >= arc.duration; }),
+        lightning_arcs.end());
+
     step_village(dt);
 }
 
@@ -231,6 +247,9 @@ MiracleKind World::select_wheel_miracle(Vec2 stick_input, MiracleKind fallback) 
     float mag_sq = stick_input.x * stick_input.x + stick_input.y * stick_input.y;
     if (mag_sq < 0.35f * 0.35f) {
         return fallback;
+    }
+    if (stick_input.x > 0.35f && stick_input.y > 0.35f) {
+        return MiracleKind::LightningBolt;
     }
     if (std::abs(stick_input.y) >= std::abs(stick_input.x)) {
         return stick_input.y < 0.0f ? MiracleKind::FoodBounty : MiracleKind::Fireball;
@@ -339,22 +358,24 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
 
 float World::miracle_mana_cost(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return 4.0f;
-    case MiracleKind::RainCloud:  return 4.0f;
-    case MiracleKind::Fireball:   return 6.0f;
-    case MiracleKind::HealWave:   return 4.0f;
-    case MiracleKind::None:       return 0.0f;
+    case MiracleKind::FoodBounty:    return 4.0f;
+    case MiracleKind::RainCloud:     return 4.0f;
+    case MiracleKind::Fireball:      return 6.0f;
+    case MiracleKind::HealWave:      return 4.0f;
+    case MiracleKind::LightningBolt: return 6.0f;
+    case MiracleKind::None:          return 0.0f;
     }
     return 0.0f;
 }
 
 const char* World::miracle_name(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return "Food Bounty";
-    case MiracleKind::RainCloud:  return "Rain Cloud";
-    case MiracleKind::Fireball:   return "Fireball";
-    case MiracleKind::HealWave:   return "Heal Wave";
-    case MiracleKind::None:       return "None";
+    case MiracleKind::FoodBounty:    return "Food Bounty";
+    case MiracleKind::RainCloud:     return "Rain Cloud";
+    case MiracleKind::Fireball:      return "Fireball";
+    case MiracleKind::HealWave:      return "Heal Wave";
+    case MiracleKind::LightningBolt: return "Lightning Bolt";
+    case MiracleKind::None:          return "None";
     }
     return "None";
 }
@@ -372,6 +393,33 @@ const char* World::gesture_name(GestureKind gesture) {
 bool World::can_cast_miracle(MiracleKind kind) const {
     return kind != MiracleKind::None && village.mana >= miracle_mana_cost(kind);
 }
+
+namespace {
+
+void apply_radial_knockback(
+    std::vector<WorldObject>& objects,
+    Vec2 origin,
+    float radius,
+    float base_speed,
+    float base_vz) {
+    for (auto& obj : objects) {
+        if (obj.held) continue;
+        float dx = obj.pos.x - origin.x;
+        float dy = obj.pos.y - origin.y;
+        float d = std::sqrt(dx * dx + dy * dy);
+        if (d < radius) {
+            float falloff = 1.0f - (d / radius);
+            float speed = (base_speed * falloff) / std::max(0.5f, obj.mass);
+            float nx = d > 1e-3f ? dx / d : 1.0f;
+            float ny = d > 1e-3f ? dy / d : 0.0f;
+            obj.vel.x += nx * speed;
+            obj.vel.y += ny * speed;
+            obj.vz += (base_vz * falloff) / std::max(0.6f, obj.mass);
+        }
+    }
+}
+
+} // namespace
 
 bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
     float px = origin.x;
@@ -406,25 +454,12 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         if (dist_between(origin, creature.pos) <= 130.0f) {
             creature.heal(8.0f);
         }
+        wet_zones.push_back(WetZone{origin, 160.0f, 0.0f, 12.0f});
         break;
     case MiracleKind::Fireball: {
         alignment = clamp_f(alignment - 0.20f, -1.0f, 1.0f);
         constexpr float kBlastRadius = 180.0f;
-        for (auto& obj : objects) {
-            if (obj.held) continue;
-            float dx = obj.pos.x - px;
-            float dy = obj.pos.y - py;
-            float d = std::sqrt(dx * dx + dy * dy);
-            if (d < kBlastRadius) {
-                float falloff = 1.0f - (d / kBlastRadius);
-                float speed = (480.0f * falloff) / std::max(0.5f, obj.mass);
-                float nx = d > 1e-3f ? dx / d : 1.0f;
-                float ny = d > 1e-3f ? dy / d : 0.0f;
-                obj.vel.x += nx * speed;
-                obj.vel.y += ny * speed;
-                obj.vz += (140.0f * falloff) / std::max(0.6f, obj.mass);
-            }
-        }
+        apply_radial_knockback(objects, origin, kBlastRadius, 480.0f, 140.0f);
         if (!rival.defeated) {
             float dx = rival.pos.x - px;
             float dy = rival.pos.y - py;
@@ -463,6 +498,70 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         break;
     }
+    case MiracleKind::LightningBolt: {
+        alignment = clamp_f(alignment - 0.22f, -1.0f, 1.0f);
+        constexpr float kStrikeRadius = 130.0f;
+        apply_radial_knockback(objects, origin, kStrikeRadius, 360.0f, 110.0f);
+        if (!rival.defeated) {
+            float dx = rival.pos.x - px;
+            float dy = rival.pos.y - py;
+            float d = std::sqrt(dx * dx + dy * dy);
+            if (d < kStrikeRadius) {
+                float falloff = 1.0f - (d / kStrikeRadius);
+                float nx = d > 1e-3f ? dx / d : 1.0f;
+                float ny = d > 1e-3f ? dy / d : 0.0f;
+                rival.take_damage(28.0f * std::max(0.30f, falloff));
+                rival.vel.x += nx * 210.0f * falloff;
+                rival.vel.y += ny * 210.0f * falloff;
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+        }
+
+        // Elemental Physics Combo: Lightning chains across connected rain-soaked WetZones
+        std::vector<bool> visited(wet_zones.size(), false);
+        std::vector<size_t> queue;
+        for (size_t i = 0; i < wet_zones.size(); ++i) {
+            if (dist_between(origin, wet_zones[i].pos) <= wet_zones[i].radius + kStrikeRadius) {
+                visited[i] = true;
+                queue.push_back(i);
+                lightning_arcs.push_back(LightningArc{origin, wet_zones[i].pos, 0.0f, 0.45f});
+            }
+        }
+        for (size_t head = 0; head < queue.size(); ++head) {
+            const WetZone& cur = wet_zones[queue[head]];
+            active_miracles.push_back(
+                ActiveMiracle{MiracleKind::LightningBolt, cur.pos, 12.0f, cur.radius, 0.0f, 0.65f});
+            apply_radial_knockback(objects, cur.pos, cur.radius, 240.0f, 80.0f);
+            if (!rival.defeated && dist_between(rival.pos, cur.pos) <= cur.radius) {
+                rival.take_damage(18.0f);
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+            for (auto& town : neutral_towns) {
+                if (town.converted) continue;
+                if (dist_between(town.pos, cur.pos) <= cur.radius) {
+                    town.fear = clamp_f(town.fear + 25.0f, 0.0f, 100.0f);
+                    town.belief = clamp_f(town.belief + 25.0f, 0.0f, 100.0f);
+                    try_convert_town(town, village);
+                }
+            }
+            for (size_t j = 0; j < wet_zones.size(); ++j) {
+                if (visited[j]) continue;
+                if (dist_between(cur.pos, wet_zones[j].pos) <= cur.radius + wet_zones[j].radius) {
+                    visited[j] = true;
+                    queue.push_back(j);
+                    lightning_arcs.push_back(
+                        LightningArc{cur.pos, wet_zones[j].pos, 0.0f, 0.45f});
+                }
+            }
+        }
+        break;
+    }
     case MiracleKind::None:
         return false;
     }
@@ -474,9 +573,10 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         float dx = town.pos.x - origin.x;
         float dy = town.pos.y - origin.y;
         if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
-            if (kind == MiracleKind::Fireball) {
-                town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
-                town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
+            if (kind == MiracleKind::Fireball || kind == MiracleKind::LightningBolt) {
+                float terror = (kind == MiracleKind::Fireball) ? 45.0f : 40.0f;
+                town.fear = clamp_f(town.fear + terror, 0.0f, 100.0f);
+                town.belief = clamp_f(town.belief + terror, 0.0f, 100.0f);
             } else {
                 if (kind == MiracleKind::HealWave) {
                     town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);

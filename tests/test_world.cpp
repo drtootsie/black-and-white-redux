@@ -674,6 +674,60 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_rain_chain_combo() {
+    bw::World world;
+    world.village.mana = 50.0f;
+
+    // Wheel diagonal down-right selects LightningBolt; metadata checks
+    CHECK(bw::World::select_wheel_miracle({0.8f, 0.8f}) == bw::MiracleKind::LightningBolt);
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt), 6.0f));
+
+    // Cast two overlapping RainClouds to create a conductive wet-ground bridge,
+    // plus one disconnected RainCloud far away that must NOT chain.
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {300.0f, 300.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {520.0f, 300.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {1050.0f, 600.0f}));
+    CHECK(world.wet_zones.size() == 3);
+
+    // Place a villager in the 2nd wet zone, rival Titan in the 2nd wet zone,
+    // and a distant rock in the disconnected 3rd wet zone.
+    world.objects.push_back(bw::WorldObject{
+        world.next_object_id++, bw::ObjectKind::Villager, {530.0f, 300.0f}, {}, 9.0f, 1.0f, false});
+    const size_t villager_idx = world.objects.size() - 1;
+    world.objects.push_back(bw::WorldObject{
+        world.next_object_id++, bw::ObjectKind::Rock, {1050.0f, 600.0f}, {}, 12.0f, 2.0f, false});
+    const size_t far_rock_idx = world.objects.size() - 1;
+
+    world.rival.pos = {560.0f, 300.0f};
+    world.rival.hp = 100.0f;
+    float align_before = world.alignment;
+
+    // Strike the 1st wet zone with LightningBolt -> chains into 2nd wet zone, not 3rd
+    CHECK(world.cast_miracle(bw::MiracleKind::LightningBolt, {260.0f, 300.0f}));
+    CHECK(world.alignment < align_before);
+    CHECK(world.lightning_arcs.size() == 2); // origin->zone0, zone0->zone1
+
+    // Chained shock knocked back villager in zone 1 and damaged rival in zone 1
+    CHECK(std::abs(world.objects[villager_idx].vel.x) > 10.0f ||
+          std::abs(world.objects[villager_idx].vel.y) > 10.0f);
+    CHECK(world.rival.hp < 100.0f);
+
+    // Disconnected 3rd wet zone was NOT shocked
+    CHECK(near(world.objects[far_rock_idx].vel.x, 0.0f));
+    CHECK(near(world.objects[far_rock_idx].vel.y, 0.0f));
+
+    // Lightning arcs expire quickly while wet zones dry out after 12s
+    world.creature.miracle_cooldown = 100.0f; // prevent autonomous creature Water cast during dry-out check
+    world.step(0.5f);
+    CHECK(world.lightning_arcs.empty());
+    CHECK(world.wet_zones.size() == 3);
+    for (int i = 0; i < 120; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.wet_zones.empty());
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +751,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_rain_chain_combo();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
