@@ -674,6 +674,83 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_rain_chain_combo() {
+    bw::World world;
+    world.village.mana = 50.0f;
+    world.village.prayer = 80.0f;
+    world.alignment = 0.0f;
+
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt), 7.0f));
+
+    // Two overlapping/nearby rain-soaked zones bridge from {300, 300} to {540, 300}
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {300.0f, 300.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {540.0f, 300.0f}));
+    CHECK(world.rain_zones.size() == 2);
+    CHECK(world.is_rain_soaked({300.0f, 300.0f}));
+    CHECK(world.is_rain_soaked({540.0f, 300.0f}));
+
+    // Place rival Titan inside the second rain zone, far from the direct strike at {280, 300}
+    world.rival.pos = {560.0f, 300.0f};
+    float rival_hp_before = world.rival.hp;
+    float align_before = world.alignment;
+
+    CHECK(world.cast_miracle(bw::MiracleKind::LightningBolt, {280.0f, 300.0f}));
+    CHECK(world.alignment < align_before);
+    CHECK(world.lightning_arcs.size() >= 2);
+    CHECK(world.rival.hp < rival_hp_before);
+    CHECK(world.duel.active);
+
+    // Rain zones and lightning arcs decay over time
+    world.creature.miracle_cooldown = 100.0f;
+    for (int i = 0; i < 10; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.lightning_arcs.empty());
+
+    for (int i = 0; i < 130; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.rain_zones.empty());
+    CHECK(!world.is_rain_soaked({300.0f, 300.0f}));
+}
+
+void test_fireball_forest_ignition_wind_spread_and_rain_extinguish() {
+    bw::World world;
+    world.village.mana = 50.0f;
+    world.village.prayer = 80.0f;
+    world.wind = {25.0f, 0.0f}; // Blowing strictly +X
+
+    // Source tree, downwind tree (120px +X, within 85+55=140px), upwind tree (60px -X, outside 85-55=30px)
+    world.objects.push_back(bw::WorldObject{1, bw::ObjectKind::Tree, {400.0f, 300.0f}, {}, 16.0f, 2.2f, false});
+    world.objects.push_back(bw::WorldObject{2, bw::ObjectKind::Tree, {520.0f, 300.0f}, {}, 16.0f, 2.2f, false});
+    world.objects.push_back(bw::WorldObject{3, bw::ObjectKind::Tree, {340.0f, 300.0f}, {}, 16.0f, 2.2f, false});
+
+    // Strike just right of source tree so source ignites; downwind & upwind start unlit
+    // Put fireball at {400, 440} -> distance 140 to source {400,300} (<180), distance ~184 to {520,300} (>180), distance ~152 to {340,300}
+    // Better: strike at {400, 460} -> dist to source(400,300) = 160 (<180);
+    // dist to downwind(520,300) = sqrt(120^2+160^2)=200 (>180);
+    // dist to upwind(340,300) = sqrt(60^2+160^2)=170.8 -> move upwind to {325, 300} (75px upwind, dist=sqrt(75^2+160^2)=176.7)
+    // Even cleaner: strike at {410, 470} -> dist to source(400,300) = 170.3 (<180);
+    // dist to downwind(520,300) = sqrt(110^2+170^2) = 202.5 (>180);
+    // dist to upwind(340,300) = sqrt(70^2+170^2) = 183.8 (>180).
+    CHECK(world.cast_miracle(bw::MiracleKind::Fireball, {410.0f, 470.0f}));
+    CHECK(world.objects[0].burn_timer > 0.0f);
+    CHECK(world.objects[1].burn_timer == 0.0f);
+    CHECK(world.objects[2].burn_timer == 0.0f);
+
+    // Step past fire_spread_cooldown (0.75s) -> downwind tree ignites, upwind tree stays unlit
+    for (int i = 0; i < 9; ++i) {
+        world.step(0.1f);
+    }
+    CHECK(world.objects[1].burn_timer > 0.0f);
+    CHECK(world.objects[2].burn_timer == 0.0f);
+
+    // RainCloud over the burning downwind tree extinguishes it immediately
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, world.objects[1].pos));
+    CHECK(world.objects[1].burn_timer == 0.0f);
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +774,8 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_rain_chain_combo();
+    test_fireball_forest_ignition_wind_spread_and_rain_extinguish();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

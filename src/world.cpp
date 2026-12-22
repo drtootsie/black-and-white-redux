@@ -122,6 +122,7 @@ void World::step(float dt) {
 
     step_creature(dt);
     step_duel(dt);
+    step_elemental_physics(dt);
 
     for (auto& m : active_miracles) {
         m.age += dt;
@@ -134,6 +135,80 @@ void World::step(float dt) {
         active_miracles.end());
 
     step_village(dt);
+}
+
+bool World::is_rain_soaked(Vec2 pos) const {
+    for (const auto& zone : rain_zones) {
+        if (zone.remaining > 0.0f && dist_between(pos, zone.pos) <= zone.radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void World::step_elemental_physics(float dt) {
+    if (dt <= 0.0f) return;
+
+    for (auto& zone : rain_zones) {
+        zone.remaining -= dt;
+    }
+    rain_zones.erase(
+        std::remove_if(rain_zones.begin(), rain_zones.end(),
+            [](const RainZone& z) { return z.remaining <= 0.0f; }),
+        rain_zones.end());
+
+    for (auto& arc : lightning_arcs) {
+        arc.remaining -= dt;
+    }
+    lightning_arcs.erase(
+        std::remove_if(lightning_arcs.begin(), lightning_arcs.end(),
+            [](const LightningArc& a) { return a.remaining <= 0.0f; }),
+        lightning_arcs.end());
+
+    float wind_len = std::sqrt(wind.x * wind.x + wind.y * wind.y);
+    Vec2 wind_dir = wind_len > 1e-3f ? Vec2{wind.x / wind_len, wind.y / wind_len} : Vec2{0.0f, 0.0f};
+
+    std::vector<size_t> to_ignite;
+    for (size_t i = 0; i < objects.size(); ++i) {
+        auto& obj = objects[i];
+        if (obj.kind != ObjectKind::Tree || obj.burn_timer <= 0.0f) continue;
+
+        if (is_rain_soaked(obj.pos)) {
+            obj.burn_timer = 0.0f;
+            obj.fire_spread_cooldown = 0.0f;
+            continue;
+        }
+
+        obj.burn_timer = std::max(0.0f, obj.burn_timer - dt);
+        obj.fire_spread_cooldown -= dt;
+
+        if (obj.burn_timer > 0.0f && obj.fire_spread_cooldown <= 0.0f) {
+            obj.fire_spread_cooldown = kFireSpreadInterval;
+            for (size_t j = 0; j < objects.size(); ++j) {
+                if (i == j) continue;
+                const auto& other = objects[j];
+                if (other.kind != ObjectKind::Tree || other.burn_timer > 0.0f || is_rain_soaked(other.pos)) {
+                    continue;
+                }
+                Vec2 delta{other.pos.x - obj.pos.x, other.pos.y - obj.pos.y};
+                float d = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+                float wind_align = (wind_len > 1e-3f && d > 1e-3f)
+                    ? ((delta.x / d) * wind_dir.x + (delta.y / d) * wind_dir.y)
+                    : 0.0f;
+                float effective_radius = kFireSpreadBaseRadius + wind_align * kFireSpreadWindBonus;
+                if (d <= effective_radius) {
+                    to_ignite.push_back(j);
+                }
+            }
+        }
+    }
+
+    for (size_t idx : to_ignite) {
+        if (objects[idx].burn_timer <= 0.0f) {
+            objects[idx].burn_timer = kTreeBurnDuration;
+            objects[idx].fire_spread_cooldown = kFireSpreadInterval;
+        }
+    }
 }
 
 void World::step_village(float dt) {
@@ -339,22 +414,24 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
 
 float World::miracle_mana_cost(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return 4.0f;
-    case MiracleKind::RainCloud:  return 4.0f;
-    case MiracleKind::Fireball:   return 6.0f;
-    case MiracleKind::HealWave:   return 4.0f;
-    case MiracleKind::None:       return 0.0f;
+    case MiracleKind::FoodBounty:    return 4.0f;
+    case MiracleKind::RainCloud:     return 4.0f;
+    case MiracleKind::Fireball:      return 6.0f;
+    case MiracleKind::HealWave:      return 4.0f;
+    case MiracleKind::LightningBolt: return 7.0f;
+    case MiracleKind::None:          return 0.0f;
     }
     return 0.0f;
 }
 
 const char* World::miracle_name(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return "Food Bounty";
-    case MiracleKind::RainCloud:  return "Rain Cloud";
-    case MiracleKind::Fireball:   return "Fireball";
-    case MiracleKind::HealWave:   return "Heal Wave";
-    case MiracleKind::None:       return "None";
+    case MiracleKind::FoodBounty:    return "Food Bounty";
+    case MiracleKind::RainCloud:     return "Rain Cloud";
+    case MiracleKind::Fireball:      return "Fireball";
+    case MiracleKind::HealWave:      return "Heal Wave";
+    case MiracleKind::LightningBolt: return "Lightning Bolt";
+    case MiracleKind::None:          return "None";
     }
     return "None";
 }
@@ -390,6 +467,7 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         break;
     case MiracleKind::RainCloud:
         alignment = clamp_f(alignment + 0.15f, -1.0f, 1.0f);
+        rain_zones.push_back(RainZone{origin, kRainZoneRadius, kRainZoneDuration});
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
             origin, {0.0f, 0.0f}, 16.0f, 2.2f, false});
         if (is_within_influence(origin)) {
@@ -398,6 +476,11 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         for (auto& obj : objects) {
             if (obj.kind == ObjectKind::Grain && dist_between(obj.pos, origin) <= 160.0f) {
                 obj.crop_hydration = 100.0f;
+            }
+            if (obj.kind == ObjectKind::Tree && obj.burn_timer > 0.0f &&
+                dist_between(obj.pos, origin) <= kRainZoneRadius) {
+                obj.burn_timer = 0.0f;
+                obj.fire_spread_cooldown = 0.0f;
             }
         }
         if (dist_between(origin, village.crop_field_pos) <= 140.0f) {
@@ -423,6 +506,10 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
                 obj.vel.x += nx * speed;
                 obj.vel.y += ny * speed;
                 obj.vz += (140.0f * falloff) / std::max(0.6f, obj.mass);
+                if (obj.kind == ObjectKind::Tree && !is_rain_soaked(obj.pos)) {
+                    obj.burn_timer = kTreeBurnDuration;
+                    obj.fire_spread_cooldown = kFireSpreadInterval;
+                }
             }
         }
         if (!rival.defeated) {
@@ -463,6 +550,82 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         break;
     }
+    case MiracleKind::LightningBolt: {
+        alignment = clamp_f(alignment - 0.22f, -1.0f, 1.0f);
+        for (auto& obj : objects) {
+            if (obj.held) continue;
+            float d = dist_between(obj.pos, origin);
+            if (d < kLightningRadius) {
+                float falloff = 1.0f - (d / kLightningRadius);
+                float speed = (320.0f * falloff) / std::max(0.5f, obj.mass);
+                Vec2 delta{obj.pos.x - px, obj.pos.y - py};
+                float nx = d > 1e-3f ? delta.x / d : 1.0f;
+                float ny = d > 1e-3f ? delta.y / d : 0.0f;
+                obj.vel.x += nx * speed;
+                obj.vel.y += ny * speed;
+                obj.vz += (110.0f * falloff) / std::max(0.6f, obj.mass);
+                if (obj.kind == ObjectKind::Tree && !is_rain_soaked(obj.pos)) {
+                    obj.burn_timer = kTreeBurnDuration;
+                    obj.fire_spread_cooldown = kFireSpreadInterval;
+                }
+            }
+        }
+        if (!rival.defeated) {
+            float d = dist_between(rival.pos, origin);
+            if (d < kLightningRadius) {
+                float falloff = 1.0f - (d / kLightningRadius);
+                Vec2 delta{rival.pos.x - px, rival.pos.y - py};
+                float nx = d > 1e-3f ? delta.x / d : 1.0f;
+                float ny = d > 1e-3f ? delta.y / d : 0.0f;
+                rival.take_damage(32.0f * std::max(0.30f, falloff));
+                rival.vel.x += nx * 210.0f * falloff;
+                rival.vel.y += ny * 210.0f * falloff;
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+        }
+
+        // Elemental combo: Lightning chains across rain-soaked ground zones
+        std::vector<bool> visited(rain_zones.size(), false);
+        std::vector<std::pair<size_t, Vec2>> queue;
+        for (size_t i = 0; i < rain_zones.size(); ++i) {
+            if (dist_between(origin, rain_zones[i].pos) <= rain_zones[i].radius + kLightningChainGap) {
+                visited[i] = true;
+                queue.push_back({i, origin});
+            }
+        }
+        for (size_t head = 0; head < queue.size(); ++head) {
+            auto [idx, from_pos] = queue[head];
+            const RainZone zone = rain_zones[idx];
+            lightning_arcs.push_back(LightningArc{from_pos, zone.pos, 0.45f});
+            active_miracles.push_back(ActiveMiracle{
+                MiracleKind::LightningBolt, zone.pos, 12.0f, zone.radius, 0.0f, 0.55f});
+
+            for (auto& obj : objects) {
+                if (!obj.held && dist_between(obj.pos, zone.pos) <= zone.radius) {
+                    obj.vz += 70.0f / std::max(0.6f, obj.mass);
+                }
+            }
+            if (!rival.defeated && dist_between(rival.pos, zone.pos) <= zone.radius + rival.radius) {
+                rival.take_damage(18.0f);
+                duel.clash_timer = 0.35f;
+                duel.clash_pos = rival.pos;
+                engage_duel();
+                resolve_duel_outcome();
+            }
+            for (size_t j = 0; j < rain_zones.size(); ++j) {
+                if (visited[j]) continue;
+                float chain_reach = zone.radius + rain_zones[j].radius + kLightningChainGap;
+                if (dist_between(zone.pos, rain_zones[j].pos) <= chain_reach) {
+                    visited[j] = true;
+                    queue.push_back({j, zone.pos});
+                }
+            }
+        }
+        break;
+    }
     case MiracleKind::None:
         return false;
     }
@@ -474,9 +637,10 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         float dx = town.pos.x - origin.x;
         float dy = town.pos.y - origin.y;
         if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
-            if (kind == MiracleKind::Fireball) {
-                town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
-                town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
+            if (kind == MiracleKind::Fireball || kind == MiracleKind::LightningBolt) {
+                float delta = (kind == MiracleKind::LightningBolt) ? 50.0f : 45.0f;
+                town.fear = clamp_f(town.fear + delta, 0.0f, 100.0f);
+                town.belief = clamp_f(town.belief + delta, 0.0f, 100.0f);
             } else {
                 if (kind == MiracleKind::HealWave) {
                     town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);

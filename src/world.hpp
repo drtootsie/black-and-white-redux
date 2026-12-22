@@ -14,6 +14,7 @@ enum class MiracleKind {
     RainCloud,
     Fireball,
     HealWave,
+    LightningBolt,
 };
 
 enum class GestureKind {
@@ -30,6 +31,18 @@ struct ActiveMiracle {
     float max_radius = 140.0f;
     float age = 0.0f;
     float duration = 0.75f;
+};
+
+struct RainZone {
+    Vec2 pos{};
+    float radius = 140.0f;
+    float remaining = 12.0f;
+};
+
+struct LightningArc {
+    Vec2 from{};
+    Vec2 to{};
+    float remaining = 0.45f;
 };
 
 struct VillageState {
@@ -130,6 +143,14 @@ public:
     static constexpr float kDuelEngageRadius = 150.0f;
     static constexpr float kDuelMeleePadding = 18.0f;
     static constexpr float kRivalRespawnDelay = 10.0f;
+    static constexpr float kRainZoneRadius = 140.0f;
+    static constexpr float kRainZoneDuration = 12.0f;
+    static constexpr float kLightningRadius = 150.0f;
+    static constexpr float kLightningChainGap = 40.0f;
+    static constexpr float kTreeBurnDuration = 6.0f;
+    static constexpr float kFireSpreadBaseRadius = 85.0f;
+    static constexpr float kFireSpreadWindBonus = 55.0f;
+    static constexpr float kFireSpreadInterval = 0.75f;
 
     GodHand hand{};
     VillageState village{};
@@ -137,10 +158,13 @@ public:
     RivalCreature rival{};
     DuelState duel{};
     Vec2 rival_shrine_pos{1060.0f, 600.0f};
+    Vec2 wind{18.0f, 6.0f};
     float alignment = 0.0f; // -1.0 (wrathful) to +1.0 (benevolent)
     std::vector<WorldObject> objects;
     std::vector<NeutralTown> neutral_towns;
     std::vector<ActiveMiracle> active_miracles;
+    std::vector<RainZone> rain_zones;
+    std::vector<LightningArc> lightning_arcs;
     bool wheel_open = false;
     MiracleKind wheel_selection = MiracleKind::FoodBounty;
     bool recording_gesture = false;
@@ -246,6 +270,12 @@ public:
 
     /// Step rival Titan AI, hand-to-hand clashes, duel miracle exchanges, and victory/defeat resolution.
     void step_duel(float dt);
+
+    /// Returns true if the given world position is inside an active rain-soaked zone.
+    bool is_rain_soaked(Vec2 pos) const;
+
+    /// Step rain zones, lightning arcs, and wind-driven forest fire propagation.
+    void step_elemental_physics(float dt);
 
     /// Step village needs (Food, Wood, Housing, Prayer) and Totem worship/Belief generation.
     void step_village(float dt);

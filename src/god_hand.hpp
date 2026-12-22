@@ -32,6 +32,8 @@ struct WorldObject {
     float vz = 0.0f; // Pseudo-3D vertical velocity
     bool sick = false; // Villager illness state (cured by HealVillager / HealWave)
     float crop_hydration = 100.0f; // Crop/grain hydration level (0..100)
+    float burn_timer = 0.0f; // Remaining burn duration for ignited trees (>0 = burning)
+    float fire_spread_cooldown = 0.0f; // Delay between fire spread ticks
 };
 
 struct GodHand {

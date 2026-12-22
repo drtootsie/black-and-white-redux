@@ -40,11 +40,12 @@ SDL_Color color_for_object(bw::ObjectKind kind) {
 
 SDL_Color color_for_miracle(bw::MiracleKind kind) {
     switch (kind) {
-    case bw::MiracleKind::FoodBounty: return {250, 204, 21, 255};
-    case bw::MiracleKind::RainCloud:  return {56, 189, 248, 255};
-    case bw::MiracleKind::Fireball:   return {239, 68, 68, 255};
-    case bw::MiracleKind::HealWave:   return {52, 211, 153, 255};
-    case bw::MiracleKind::None:       return {255, 255, 255, 255};
+    case bw::MiracleKind::FoodBounty:    return {250, 204, 21, 255};
+    case bw::MiracleKind::RainCloud:     return {56, 189, 248, 255};
+    case bw::MiracleKind::Fireball:      return {239, 68, 68, 255};
+    case bw::MiracleKind::HealWave:      return {52, 211, 153, 255};
+    case bw::MiracleKind::LightningBolt: return {125, 211, 252, 255};
+    case bw::MiracleKind::None:          return {255, 255, 255, 255};
     }
     return {255, 255, 255, 255};
 }
@@ -213,6 +214,7 @@ int main(int argc, char* argv[]) {
                 if (e.key.keysym.sym == SDLK_RIGHTBRACKET) world.cycle_creature(1);
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
                 if (e.key.keysym.sym == SDLK_2) world.alignment = std::max(-1.0f, world.alignment - 0.2f);
+                if (e.key.keysym.sym == SDLK_3) world.cast_miracle(bw::MiracleKind::LightningBolt, world.hand.pos);
             }
             if (e.type == SDL_KEYUP) {
                 if (e.key.keysym.sym == SDLK_e && world.wheel_open) {
@@ -435,6 +437,15 @@ int main(int argc, char* argv[]) {
                     static_cast<int>(obj.pos.y) - lift,
                     static_cast<int>(obj.radius + 4));
             }
+            if (obj.kind == bw::ObjectKind::Tree && obj.burn_timer > 0.0f) {
+                c = {249, 115, 22, 255};
+                SDL_SetRenderDrawColor(renderer, 239, 68, 68, 255);
+                draw_circle_outline(
+                    renderer,
+                    static_cast<int>(obj.pos.x),
+                    static_cast<int>(obj.pos.y) - lift,
+                    static_cast<int>(obj.radius + 5));
+            }
             SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
             SDL_RenderFillRect(renderer, &rect);
 
@@ -561,11 +572,28 @@ int main(int argc, char* argv[]) {
             draw_circle_outline(renderer, static_cast<int>(world.duel.clash_pos.x), static_cast<int>(world.duel.clash_pos.y), clash_r);
         }
 
+        // Rain-soaked ground zones
+        for (const auto& rz : world.rain_zones) {
+            SDL_SetRenderDrawColor(renderer, 56, 189, 248, 90);
+            draw_circle_outline(renderer, static_cast<int>(rz.pos.x), static_cast<int>(rz.pos.y), static_cast<int>(rz.radius));
+        }
+
         // Active miracle shockwaves
         for (const auto& m : world.active_miracles) {
             SDL_Color mc = color_for_miracle(m.kind);
             SDL_SetRenderDrawColor(renderer, mc.r, mc.g, mc.b, 255);
             draw_circle_outline(renderer, static_cast<int>(m.pos.x), static_cast<int>(m.pos.y), static_cast<int>(m.radius));
+        }
+
+        // Elemental lightning chain arcs
+        for (const auto& arc : world.lightning_arcs) {
+            SDL_SetRenderDrawColor(renderer, 186, 230, 253, 255);
+            SDL_RenderDrawLine(
+                renderer,
+                static_cast<int>(arc.from.x),
+                static_cast<int>(arc.from.y),
+                static_cast<int>(arc.to.x),
+                static_cast<int>(arc.to.y));
         }
 
         // Quick-draw gesture trail
