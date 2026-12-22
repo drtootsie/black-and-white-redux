@@ -14,6 +14,7 @@ enum class MiracleKind {
     RainCloud,
     Fireball,
     HealWave,
+    LightningBolt,
 };
 
 enum class GestureKind {
@@ -30,6 +31,12 @@ struct ActiveMiracle {
     float max_radius = 140.0f;
     float age = 0.0f;
     float duration = 0.75f;
+};
+
+struct RainSoakedZone {
+    Vec2 pos{};
+    float radius = 160.0f;
+    float remaining = 18.0f;
 };
 
 struct VillageState {
@@ -130,6 +137,8 @@ public:
     static constexpr float kDuelEngageRadius = 150.0f;
     static constexpr float kDuelMeleePadding = 18.0f;
     static constexpr float kRivalRespawnDelay = 10.0f;
+    static constexpr float kRainSoakedRadius = 160.0f;
+    static constexpr float kRainSoakedDuration = 18.0f;
 
     GodHand hand{};
     VillageState village{};
@@ -141,6 +150,8 @@ public:
     std::vector<WorldObject> objects;
     std::vector<NeutralTown> neutral_towns;
     std::vector<ActiveMiracle> active_miracles;
+    std::vector<RainSoakedZone> soaked_zones;
+    int last_lightning_chain_count = 0;
     bool wheel_open = false;
     MiracleKind wheel_selection = MiracleKind::FoodBounty;
     bool recording_gesture = false;
@@ -255,6 +266,9 @@ public:
 
     /// Returns true if the given world position lies inside the village's glowing influence ring.
     bool is_within_influence(Vec2 p) const;
+
+    /// Returns true if the given world position is inside an active rain-soaked ground zone.
+    bool is_ground_soaked(Vec2 p) const;
 
     /// Returns the nearest grabbable object under the hand, or nullptr if none in range.
     const WorldObject* find_nearest_grabbable() const;

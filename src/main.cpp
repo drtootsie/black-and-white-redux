@@ -40,11 +40,12 @@ SDL_Color color_for_object(bw::ObjectKind kind) {
 
 SDL_Color color_for_miracle(bw::MiracleKind kind) {
     switch (kind) {
-    case bw::MiracleKind::FoodBounty: return {250, 204, 21, 255};
-    case bw::MiracleKind::RainCloud:  return {56, 189, 248, 255};
-    case bw::MiracleKind::Fireball:   return {239, 68, 68, 255};
-    case bw::MiracleKind::HealWave:   return {52, 211, 153, 255};
-    case bw::MiracleKind::None:       return {255, 255, 255, 255};
+    case bw::MiracleKind::FoodBounty:    return {250, 204, 21, 255};
+    case bw::MiracleKind::RainCloud:     return {56, 189, 248, 255};
+    case bw::MiracleKind::Fireball:      return {239, 68, 68, 255};
+    case bw::MiracleKind::HealWave:      return {52, 211, 153, 255};
+    case bw::MiracleKind::LightningBolt: return {125, 211, 252, 255};
+    case bw::MiracleKind::None:          return {255, 255, 255, 255};
     }
     return {255, 255, 255, 255};
 }
@@ -209,6 +210,7 @@ int main(int argc, char* argv[]) {
                 if (e.key.keysym.sym == SDLK_l) world.cycle_creature_leash(1);
                 if (e.key.keysym.sym == SDLK_c) world.command_creature_chore_at(world.hand.pos);
                 if (e.key.keysym.sym == SDLK_m) world.trigger_creature_best_miracle(world.hand.pos);
+                if (e.key.keysym.sym == SDLK_t) world.cast_miracle(bw::MiracleKind::LightningBolt, world.hand.pos);
                 if (e.key.keysym.sym == SDLK_LEFTBRACKET) world.cycle_creature(-1);
                 if (e.key.keysym.sym == SDLK_RIGHTBRACKET) world.cycle_creature(1);
                 if (e.key.keysym.sym == SDLK_1) world.alignment = std::min(1.0f, world.alignment + 0.2f);
@@ -559,6 +561,12 @@ int main(int argc, char* argv[]) {
             int clash_r = static_cast<int>((0.35f - world.duel.clash_timer) * 180.0f) + 14;
             SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
             draw_circle_outline(renderer, static_cast<int>(world.duel.clash_pos.x), static_cast<int>(world.duel.clash_pos.y), clash_r);
+        }
+
+        // Active rain-soaked ground zones (conductive for Lightning Bolt combos)
+        for (const auto& zone : world.soaked_zones) {
+            SDL_SetRenderDrawColor(renderer, 56, 189, 248, 110);
+            draw_circle_outline(renderer, static_cast<int>(zone.pos.x), static_cast<int>(zone.pos.y), static_cast<int>(zone.radius));
         }
 
         // Active miracle shockwaves

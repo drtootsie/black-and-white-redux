@@ -674,6 +674,46 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_rain_soaked_chain_combo() {
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt), 7.0f));
+
+    // 1. Direct Lightning Bolt without rain-soaked ground: tight 110px strike radius
+    bw::World world;
+    world.village.mana = 50.0f;
+    world.rival.pos = {900.0f, 360.0f};
+    world.rival.hp = 100.0f;
+    world.neutral_towns.push_back(bw::NeutralTown{1, {640.0f, 360.0f}, 56.0f, 0.0f, 0.0f, false});
+
+    // Strike at 700,360 (200px from rival -> out of direct 110px range, no soaked ground)
+    CHECK(world.cast_miracle(bw::MiracleKind::LightningBolt, {700.0f, 360.0f}));
+    CHECK(world.last_lightning_chain_count == 0);
+    CHECK(near(world.rival.hp, 100.0f));
+    CHECK(world.alignment < 0.0f);
+    CHECK(world.neutral_towns[0].fear >= 45.0f);
+
+    // 2. RainCloud creates a rain-soaked ground zone that decays over time
+    CHECK(!world.is_ground_soaked({760.0f, 360.0f}));
+    CHECK(world.cast_miracle(bw::MiracleKind::RainCloud, {760.0f, 360.0f}));
+    CHECK(world.is_ground_soaked({760.0f, 360.0f}));
+    CHECK(world.is_ground_soaked({900.0f, 360.0f})); // within 160px of 760,360
+
+    // 3. Elemental Combo: Lightning Bolt at edge of soaked zone chains across to rival at 900,360
+    world.objects.push_back(bw::WorldObject{200, bw::ObjectKind::Rock, {850.0f, 360.0f}, {}, 10.0f, 1.0f, false});
+    CHECK(world.cast_miracle(bw::MiracleKind::LightningBolt, {620.0f, 360.0f}));
+    CHECK(world.last_lightning_chain_count == 1);
+    CHECK(world.rival.hp < 80.0f); // chained Lightning deals heavy bonus damage across soaked ground
+    CHECK(world.objects.back().vel.x > 100.0f);
+    CHECK(world.objects.back().vz > 50.0f);
+
+    // 4. Rain-soaked ground dries up after kRainSoakedDuration
+    for (int i = 0; i < 20; ++i) {
+        world.step(1.0f);
+    }
+    CHECK(!world.is_ground_soaked({760.0f, 360.0f}));
+    CHECK(world.soaked_zones.empty());
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +737,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_rain_soaked_chain_combo();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
