@@ -44,6 +44,8 @@ bool try_convert_town(NeutralTown& town, VillageState& village) {
 void World::init_default_objects() {
     objects.clear();
     neutral_towns.clear();
+    wet_zones.clear();
+    last_lightning_chain_count = 0;
     village.influence_radius = kBaseInfluenceRadius;
     next_object_id = 1;
     creature.hp = creature.max_hp;
@@ -132,6 +134,14 @@ void World::step(float dt) {
         std::remove_if(active_miracles.begin(), active_miracles.end(),
             [](const ActiveMiracle& m) { return m.age >= m.duration; }),
         active_miracles.end());
+
+    for (auto& wz : wet_zones) {
+        wz.remaining -= dt;
+    }
+    wet_zones.erase(
+        std::remove_if(wet_zones.begin(), wet_zones.end(),
+            [](const WetZone& wz) { return wz.remaining <= 0.0f; }),
+        wet_zones.end());
 
     step_village(dt);
 }
@@ -339,22 +349,24 @@ MiracleKind World::miracle_for_gesture(GestureKind gesture) {
 
 float World::miracle_mana_cost(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return 4.0f;
-    case MiracleKind::RainCloud:  return 4.0f;
-    case MiracleKind::Fireball:   return 6.0f;
-    case MiracleKind::HealWave:   return 4.0f;
-    case MiracleKind::None:       return 0.0f;
+    case MiracleKind::FoodBounty:    return 4.0f;
+    case MiracleKind::RainCloud:     return 4.0f;
+    case MiracleKind::Fireball:      return 6.0f;
+    case MiracleKind::HealWave:      return 4.0f;
+    case MiracleKind::LightningBolt: return 7.0f;
+    case MiracleKind::None:          return 0.0f;
     }
     return 0.0f;
 }
 
 const char* World::miracle_name(MiracleKind kind) {
     switch (kind) {
-    case MiracleKind::FoodBounty: return "Food Bounty";
-    case MiracleKind::RainCloud:  return "Rain Cloud";
-    case MiracleKind::Fireball:   return "Fireball";
-    case MiracleKind::HealWave:   return "Heal Wave";
-    case MiracleKind::None:       return "None";
+    case MiracleKind::FoodBounty:    return "Food Bounty";
+    case MiracleKind::RainCloud:     return "Rain Cloud";
+    case MiracleKind::Fireball:      return "Fireball";
+    case MiracleKind::HealWave:      return "Heal Wave";
+    case MiracleKind::LightningBolt: return "Lightning Bolt";
+    case MiracleKind::None:          return "None";
     }
     return "None";
 }
@@ -392,6 +404,7 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         alignment = clamp_f(alignment + 0.15f, -1.0f, 1.0f);
         objects.push_back(WorldObject{next_object_id++, ObjectKind::Tree,
             origin, {0.0f, 0.0f}, 16.0f, 2.2f, false});
+        wet_zones.push_back(WetZone{origin, kWetZoneRadius, kWetZoneDuration});
         if (is_within_influence(origin)) {
             village.food = clamp_f(village.food + 5.0f, 0.0f, 100.0f);
         }
@@ -463,27 +476,122 @@ bool World::apply_miracle_effects(MiracleKind kind, Vec2 origin) {
         }
         break;
     }
+    case MiracleKind::LightningBolt: {
+        alignment = clamp_f(alignment - 0.22f, -1.0f, 1.0f);
+        last_lightning_chain_count = 0;
+
+        std::vector<int> shocked_object_ids;
+        bool rival_shocked = false;
+        std::vector<int> shocked_town_ids;
+
+        auto strike_at = [&](Vec2 center, float radius, float dmg_scale) {
+            for (auto& obj : objects) {
+                if (obj.held) continue;
+                if (std::find(shocked_object_ids.begin(), shocked_object_ids.end(), obj.id) != shocked_object_ids.end()) {
+                    continue;
+                }
+                float dx = obj.pos.x - center.x;
+                float dy = obj.pos.y - center.y;
+                float d = std::sqrt(dx * dx + dy * dy);
+                if (d <= radius) {
+                    float falloff = 1.0f - (d / std::max(1.0f, radius));
+                    float nx = d > 1e-3f ? dx / d : 1.0f;
+                    float ny = d > 1e-3f ? dy / d : 0.0f;
+                    float impulse = (220.0f * dmg_scale * std::max(0.25f, falloff)) / std::max(0.5f, obj.mass);
+                    obj.vel.x += nx * impulse;
+                    obj.vel.y += ny * impulse;
+                    obj.vz += (95.0f * dmg_scale * std::max(0.25f, falloff)) / std::max(0.6f, obj.mass);
+                    shocked_object_ids.push_back(obj.id);
+                }
+            }
+            if (!rival.defeated && !rival_shocked) {
+                float dx = rival.pos.x - center.x;
+                float dy = rival.pos.y - center.y;
+                float d = std::sqrt(dx * dx + dy * dy);
+                if (d <= radius) {
+                    float falloff = 1.0f - (d / std::max(1.0f, radius));
+                    float nx = d > 1e-3f ? dx / d : 1.0f;
+                    float ny = d > 1e-3f ? dy / d : 0.0f;
+                    rival.take_damage(32.0f * dmg_scale * std::max(0.35f, falloff));
+                    rival.vel.x += nx * 210.0f * falloff;
+                    rival.vel.y += ny * 210.0f * falloff;
+                    rival_shocked = true;
+                    duel.clash_timer = 0.40f;
+                    duel.clash_pos = rival.pos;
+                    engage_duel();
+                    resolve_duel_outcome();
+                }
+            }
+            for (auto& town : neutral_towns) {
+                if (town.converted) continue;
+                if (std::find(shocked_town_ids.begin(), shocked_town_ids.end(), town.id) != shocked_town_ids.end()) {
+                    continue;
+                }
+                if (dist_between(town.pos, center) <= std::max(kTownMiracleReach, radius)) {
+                    town.fear = clamp_f(town.fear + 50.0f * dmg_scale, 0.0f, 100.0f);
+                    town.belief = clamp_f(town.belief + 50.0f * dmg_scale, 0.0f, 100.0f);
+                    try_convert_town(town, village);
+                    shocked_town_ids.push_back(town.id);
+                }
+            }
+        };
+
+        // Direct strike at cast origin
+        strike_at(origin, kLightningStrikeRadius, 1.0f);
+
+        // Elemental Physics Combo: rain-soaked ground conducts & chains lightning
+        std::vector<size_t> electrified_indices;
+        std::vector<bool> visited(wet_zones.size(), false);
+        for (size_t i = 0; i < wet_zones.size(); ++i) {
+            if (dist_between(origin, wet_zones[i].pos) <= wet_zones[i].radius + kLightningStrikeRadius) {
+                visited[i] = true;
+                electrified_indices.push_back(i);
+            }
+        }
+        for (size_t q = 0; q < electrified_indices.size(); ++q) {
+            size_t cur = electrified_indices[q];
+            for (size_t j = 0; j < wet_zones.size(); ++j) {
+                if (visited[j]) continue;
+                float reach = wet_zones[cur].radius + wet_zones[j].radius + kLightningChainGap;
+                if (dist_between(wet_zones[cur].pos, wet_zones[j].pos) <= reach) {
+                    visited[j] = true;
+                    electrified_indices.push_back(j);
+                }
+            }
+        }
+
+        last_lightning_chain_count = static_cast<int>(electrified_indices.size());
+        for (size_t idx : electrified_indices) {
+            const WetZone& wz = wet_zones[idx];
+            strike_at(wz.pos, wz.radius, 0.85f);
+            active_miracles.push_back(ActiveMiracle{
+                MiracleKind::LightningBolt, wz.pos, 14.0f, wz.radius, 0.0f, 0.55f});
+        }
+        break;
+    }
     case MiracleKind::None:
         return false;
     }
 
     active_miracles.push_back(ActiveMiracle{kind, origin, 12.0f, 140.0f, 0.0f, 0.75f});
 
-    for (auto& town : neutral_towns) {
-        if (town.converted) continue;
-        float dx = town.pos.x - origin.x;
-        float dy = town.pos.y - origin.y;
-        if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
-            if (kind == MiracleKind::Fireball) {
-                town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
-                town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
-            } else {
-                if (kind == MiracleKind::HealWave) {
-                    town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);
+    if (kind != MiracleKind::LightningBolt) {
+        for (auto& town : neutral_towns) {
+            if (town.converted) continue;
+            float dx = town.pos.x - origin.x;
+            float dy = town.pos.y - origin.y;
+            if (dx * dx + dy * dy <= kTownMiracleReach * kTownMiracleReach) {
+                if (kind == MiracleKind::Fireball) {
+                    town.fear = clamp_f(town.fear + 45.0f, 0.0f, 100.0f);
+                    town.belief = clamp_f(town.belief + 45.0f, 0.0f, 100.0f);
+                } else {
+                    if (kind == MiracleKind::HealWave) {
+                        town.fear = clamp_f(town.fear - 20.0f, 0.0f, 100.0f);
+                    }
+                    town.belief = clamp_f(town.belief + 35.0f, 0.0f, 100.0f);
                 }
-                town.belief = clamp_f(town.belief + 35.0f, 0.0f, 100.0f);
+                try_convert_town(town, village);
             }
-            try_convert_town(town, village);
         }
     }
     return true;
@@ -1227,6 +1335,15 @@ void World::step_duel(float dt) {
     rival.pos.y = clamp_f(rival.pos.y, rival.radius, kHeight - rival.radius);
 
     resolve_duel_outcome();
+}
+
+bool World::is_ground_soaked(Vec2 p) const {
+    for (const auto& wz : wet_zones) {
+        if (wz.remaining > 0.0f && dist_between(p, wz.pos) <= wz.radius) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const WorldObject* World::find_nearest_grabbable() const {

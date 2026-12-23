@@ -674,6 +674,60 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_lightning_bolt_and_rain_chain_combo() {
+    CHECK(std::strcmp(bw::World::miracle_name(bw::MiracleKind::LightningBolt), "Lightning Bolt") == 0);
+    CHECK(near(bw::World::miracle_mana_cost(bw::MiracleKind::LightningBolt), 7.0f));
+
+    // 1. Direct LightningBolt: wrathful alignment shift, mana deduction, object shock, rival damage
+    bw::World direct;
+    direct.init_default_objects();
+    direct.village.mana = 20.0f;
+    direct.objects.push_back(bw::WorldObject{
+        direct.next_object_id++, bw::ObjectKind::Rock, {1040.0f, 600.0f}, {0.0f, 0.0f}, 12.0f, 1.5f, false});
+    const float rival_hp_before = direct.rival.hp;
+    CHECK(direct.cast_miracle(bw::MiracleKind::LightningBolt, {1060.0f, 600.0f}));
+    CHECK(near(direct.village.mana, 13.0f));
+    CHECK(direct.alignment < -0.2f);
+    CHECK(direct.last_lightning_chain_count == 0);
+    CHECK(direct.rival.hp < rival_hp_before);
+    CHECK(direct.duel.active);
+    CHECK(direct.objects.back().vz > 0.0f);
+
+    // 2. RainCloud creates WetZone, which expires over time
+    bw::World rain_world;
+    rain_world.village.mana = 40.0f;
+    CHECK(!rain_world.is_ground_soaked({400.0f, 300.0f}));
+    CHECK(rain_world.cast_miracle(bw::MiracleKind::RainCloud, {400.0f, 300.0f}));
+    CHECK(rain_world.wet_zones.size() == 1);
+    CHECK(rain_world.is_ground_soaked({400.0f, 300.0f}));
+    rain_world.step(bw::World::kWetZoneDuration + 0.1f);
+    CHECK(rain_world.wet_zones.empty());
+    CHECK(!rain_world.is_ground_soaked({400.0f, 300.0f}));
+
+    // 3. Elemental Physics Combo: Lightning chains across connected rain-soaked ground
+    bw::World combo;
+    combo.init_default_objects();
+    combo.village.mana = 40.0f;
+    combo.rival.pos = {920.0f, 360.0f};
+    combo.neutral_towns.push_back(bw::NeutralTown{3, {930.0f, 360.0f}, 56.0f, 0.0f, 0.0f, false});
+
+    // Two connected RainClouds bridging from x=480 -> x=720 -> x=920 (rival & town)
+    CHECK(combo.cast_miracle(bw::MiracleKind::RainCloud, {520.0f, 360.0f}));
+    CHECK(combo.cast_miracle(bw::MiracleKind::RainCloud, {790.0f, 360.0f}));
+    // Isolated RainCloud far away that should NOT chain
+    CHECK(combo.cast_miracle(bw::MiracleKind::RainCloud, {150.0f, 120.0f}));
+    combo.active_miracles.clear();
+
+    const float combo_rival_hp = combo.rival.hp;
+    // Strike at x=400 (within reach of first WetZone at 520, far outside direct reach of rival at 920)
+    CHECK(combo.cast_miracle(bw::MiracleKind::LightningBolt, {400.0f, 360.0f}));
+    CHECK(combo.last_lightning_chain_count == 2);
+    CHECK(combo.rival.hp < combo_rival_hp);
+    CHECK(combo.neutral_towns.back().fear > 35.0f);
+    // 1 direct shockwave + 2 chained shockwaves
+    CHECK(combo.active_miracles.size() == 3);
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +751,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_lightning_bolt_and_rain_chain_combo();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";
