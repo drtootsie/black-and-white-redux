@@ -20,6 +20,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 #include "god_hand.hpp"
 #include "ui_text.hpp"
 #include "world.hpp"
+#include "xbox_cert.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -131,11 +132,29 @@ int main(int argc, char* argv[]) {
 
     SDL_GameController* controller = open_first_controller();
 
+    std::string save_path;
+    if (char* pref = SDL_GetPrefPath("PepperPancoast", "BlackAndWhiteRedux")) {
+        save_path = std::string(pref) + "suspend_state.sav";
+        SDL_free(pref);
+    }
+
+#if defined(WINAPI_FAMILY) && (WINAPI_FAMILY == WINAPI_FAMILY_APP)
+    constexpr bool kRequireController = true;
+#else
+    constexpr bool kRequireController = false;
+#endif
+
     bw::AudioEngine audio;
     audio.init();
 
     bw::World world;
     world.init_default_objects();
+
+    bw::SuspendLifecycle suspend{};
+    suspend.on_resume(world, save_path);
+
+    bw::ControllerPromptState controller_prompt{};
+    controller_prompt.init(controller != nullptr, kRequireController);
 
     bw::SettingsState settings{};
     bw::MenuState menu{};
@@ -173,8 +192,7 @@ int main(int argc, char* argv[]) {
 
     while (running) {
         uint64_t now = SDL_GetPerformanceCounter();
-        float dt = static_cast<float>((now - last) / freq);
-        if (dt > 0.05f) dt = 0.05f;
+        float dt = bw::sanitize_dt(static_cast<float>((now - last) / freq));
         last = now;
 
         auto handle_menu_confirm = [&]() {
@@ -206,10 +224,26 @@ int main(int argc, char* argv[]) {
 
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_QUIT) {
+                suspend.on_suspend(world, save_path);
+                running = false;
+            }
+            if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND) {
+                if (!suspend.suspended) {
+                    suspend.on_suspend(world, save_path);
+                }
+            }
+            if (e.type == SDL_APP_WILLENTERFOREGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) {
+                if (suspend.suspended) {
+                    suspend.on_resume(world, save_path);
+                }
+            }
             if (e.type == SDL_CONTROLLERDEVICEADDED && !controller) {
                 if (SDL_IsGameController(e.cdevice.which)) {
                     controller = SDL_GameControllerOpen(e.cdevice.which);
+                    if (controller) {
+                        controller_prompt.on_controller_connected();
+                    }
                 }
             }
             if (e.type == SDL_CONTROLLERDEVICEREMOVED && controller) {
@@ -217,6 +251,9 @@ int main(int argc, char* argv[]) {
                 if (e.cdevice.which == id) {
                     SDL_GameControllerClose(controller);
                     controller = open_first_controller();
+                    if (!controller) {
+                        controller_prompt.on_controller_disconnected();
+                    }
                 }
             }
 
@@ -368,6 +405,11 @@ int main(int argc, char* argv[]) {
                     menu.open_pause();
                     audio.play(bw::SfxKind::MenuBack);
                 }
+                if (controller_prompt.should_pause_simulation() &&
+                    (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_SPACE)) {
+                    controller_prompt.dismiss_with_keyboard();
+                    continue;
+                }
                 if (world.boon_choice_pending) {
                     if (e.key.keysym.sym == SDLK_LEFT) {
                         world.cycle_boon_choice(-1);
@@ -509,6 +551,8 @@ int main(int argc, char* argv[]) {
                     }
                 }
             }
+        } else if (controller_prompt.should_pause_simulation() || suspend.suspended) {
+            controller_prompt.step(dt);
         } else {
             const uint8_t* keys = SDL_GetKeyboardState(nullptr);
             if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) move.x -= 1.0f;
@@ -532,7 +576,6 @@ int main(int argc, char* argv[]) {
                 }
             }
             world.step(dt);
-
             int converted_now = 0;
             for (const auto& t : world.neutral_towns) {
                 if (t.converted) ++converted_now;
@@ -1068,6 +1111,41 @@ int main(int argc, char* argv[]) {
             SDL_Rect r_fill{r_track.x + (bar_w - r_w), r_track.y, r_w, r_track.h};
             SDL_SetRenderDrawColor(renderer, rival_morph.creature_aura.r, rival_morph.creature_aura.g, rival_morph.creature_aura.b, 255);
             SDL_RenderFillRect(renderer, &r_fill);
+        }
+
+        // Xbox XR-004 Controller Disconnect Prompt Overlay (centered inside 10-foot safe zone)
+        if (controller_prompt.should_pause_simulation()) {
+            const bw::SafeRect cert_safe = bw::SafeZone::compute_bounds(1280, 720);
+            const bw::SafeRect modal = bw::SafeZone::clamp_rect({420, 270, 440, 180}, cert_safe);
+            SDL_Rect modal_bg{modal.x, modal.y, modal.w, modal.h};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 240);
+            SDL_RenderFillRect(renderer, &modal_bg);
+            bool pulse_on = std::fmod(controller_prompt.prompt_pulse_timer, 1.0f) < 0.6f;
+            SDL_Color accent = pulse_on ? SDL_Color{250, 204, 21, 255} : SDL_Color{56, 189, 248, 255};
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderDrawRect(renderer, &modal_bg);
+
+            // Stylized gamepad icon centered in modal
+            int cx = modal.x + modal.w / 2;
+            int cy = modal.y + 72;
+            SDL_Rect body{cx - 44, cy - 18, 88, 36};
+            SDL_Rect grip_l{cx - 48, cy + 8, 22, 24};
+            SDL_Rect grip_r{cx + 26, cy + 8, 22, 24};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &body);
+            SDL_RenderFillRect(renderer, &grip_l);
+            SDL_RenderFillRect(renderer, &grip_r);
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderDrawRect(renderer, &body);
+            // Pulsing Xbox/Guide button indicator
+            draw_circle_outline(renderer, cx, cy - 2, pulse_on ? 9 : 6);
+            // Reconnect status bar at bottom of modal
+            SDL_Rect bar{modal.x + 60, modal.y + 136, modal.w - 120, 10};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &bar);
+            SDL_Rect bar_fill{modal.x + 60, modal.y + 136, pulse_on ? (modal.w - 120) : (modal.w - 120) / 2, 10};
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderFillRect(renderer, &bar_fill);
         }
 
         // Between-Island Hades Boon Draft Overlay (D-Pad Left/Right + A to claim)
