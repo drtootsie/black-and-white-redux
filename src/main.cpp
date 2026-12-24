@@ -16,10 +16,12 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
 #include "god_hand.hpp"
 #include "world.hpp"
+#include "xbox_cert.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 
 namespace {
 
@@ -114,8 +116,26 @@ int main(int argc, char* argv[]) {
 
     SDL_GameController* controller = open_first_controller();
 
+    std::string save_path;
+    if (char* pref = SDL_GetPrefPath("PepperPancoast", "BlackAndWhiteRedux")) {
+        save_path = std::string(pref) + "suspend_state.sav";
+        SDL_free(pref);
+    }
+
+#if defined(WINAPI_FAMILY) && (WINAPI_FAMILY == WINAPI_FAMILY_APP)
+    constexpr bool kRequireController = true;
+#else
+    constexpr bool kRequireController = false;
+#endif
+
     bw::World world;
     world.init_default_objects();
+
+    bw::SuspendLifecycle suspend{};
+    suspend.on_resume(world, save_path);
+
+    bw::ControllerPromptState controller_prompt{};
+    controller_prompt.init(controller != nullptr, kRequireController);
 
     bool running = true;
     bool lt_down = false;
@@ -125,16 +145,31 @@ int main(int argc, char* argv[]) {
 
     while (running) {
         uint64_t now = SDL_GetPerformanceCounter();
-        float dt = static_cast<float>((now - last) / freq);
-        if (dt > 0.05f) dt = 0.05f;
+        float dt = bw::sanitize_dt(static_cast<float>((now - last) / freq));
         last = now;
 
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_QUIT) {
+                suspend.on_suspend(world, save_path);
+                running = false;
+            }
+            if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND) {
+                if (!suspend.suspended) {
+                    suspend.on_suspend(world, save_path);
+                }
+            }
+            if (e.type == SDL_APP_WILLENTERFOREGROUND || e.type == SDL_APP_DIDENTERFOREGROUND) {
+                if (suspend.suspended) {
+                    suspend.on_resume(world, save_path);
+                }
+            }
             if (e.type == SDL_CONTROLLERDEVICEADDED && !controller) {
                 if (SDL_IsGameController(e.cdevice.which)) {
                     controller = SDL_GameControllerOpen(e.cdevice.which);
+                    if (controller) {
+                        controller_prompt.on_controller_connected();
+                    }
                 }
             }
             if (e.type == SDL_CONTROLLERDEVICEREMOVED && controller) {
@@ -142,6 +177,9 @@ int main(int argc, char* argv[]) {
                 if (e.cdevice.which == id) {
                     SDL_GameControllerClose(controller);
                     controller = open_first_controller();
+                    if (!controller) {
+                        controller_prompt.on_controller_disconnected();
+                    }
                 }
             }
             if (e.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -186,7 +224,15 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-                if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
+                if (e.key.keysym.sym == SDLK_ESCAPE) {
+                    suspend.on_suspend(world, save_path);
+                    running = false;
+                }
+                if (controller_prompt.should_pause_simulation() &&
+                    (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_SPACE)) {
+                    controller_prompt.dismiss_with_keyboard();
+                    continue;
+                }
                 if (e.key.keysym.sym == SDLK_SPACE) world.try_grab_or_release();
                 if (e.key.keysym.sym == SDLK_e) world.wheel_open = true;
                 if (e.key.keysym.sym == SDLK_q) {
@@ -255,18 +301,22 @@ int main(int argc, char* argv[]) {
         if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) move.y -= 1.0f;
         if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) move.y += 1.0f;
 
-        if (world.wheel_open) {
-            float r_mag_sq = right_stick.x * right_stick.x + right_stick.y * right_stick.y;
-            bw::Vec2 wheel_input = (r_mag_sq >= 0.35f * 0.35f) ? right_stick : move;
-            world.wheel_selection = bw::World::select_wheel_miracle(wheel_input, world.wheel_selection);
-            world.update_hand({0.0f, 0.0f}, dt);
+        if (controller_prompt.should_pause_simulation() || suspend.suspended) {
+            controller_prompt.step(dt);
         } else {
-            world.update_hand(move, dt);
-            if (world.recording_gesture) {
-                world.record_gesture_point(world.hand.pos);
+            if (world.wheel_open) {
+                float r_mag_sq = right_stick.x * right_stick.x + right_stick.y * right_stick.y;
+                bw::Vec2 wheel_input = (r_mag_sq >= 0.35f * 0.35f) ? right_stick : move;
+                world.wheel_selection = bw::World::select_wheel_miracle(wheel_input, world.wheel_selection);
+                world.update_hand({0.0f, 0.0f}, dt);
+            } else {
+                world.update_hand(move, dt);
+                if (world.recording_gesture) {
+                    world.record_gesture_point(world.hand.pos);
+                }
             }
+            world.step(dt);
         }
-        world.step(dt);
 
         SDL_SetRenderDrawColor(renderer, 18, 21, 33, 255);
         SDL_RenderClear(renderer);
@@ -637,6 +687,9 @@ int main(int argc, char* argv[]) {
             SDL_RenderDrawRect(renderer, &hand_rect);
         }
 
+        // 10-foot TV Safe-Zone HUD bounds (5% margin on all edges = 64, 36)
+        const bw::SafeRect safe = bw::SafeZone::compute_bounds(1280, 720);
+
         // Village Needs, Belief/Mana & Alignment HUD
         struct NeedBar { float value; SDL_Color color; };
         const NeedBar bars[] = {
@@ -646,34 +699,35 @@ int main(int argc, char* argv[]) {
             {world.village.prayer,  {192, 132, 252, 255}},
             {world.village.mana,    {56, 189, 248, 255}},
         };
-        SDL_Rect hud_bg{16, 16, 156, 112};
+        const bw::SafeRect hud_rect = bw::SafeZone::clamp_rect({safe.x, safe.y, 156, 112}, safe);
+        SDL_Rect hud_bg{hud_rect.x, hud_rect.y, hud_rect.w, hud_rect.h};
         SDL_SetRenderDrawColor(renderer, 15, 23, 42, 220);
         SDL_RenderFillRect(renderer, &hud_bg);
         SDL_SetRenderDrawColor(renderer, 71, 85, 105, 255);
         SDL_RenderDrawRect(renderer, &hud_bg);
         for (int i = 0; i < 5; ++i) {
-            int y = 24 + i * 16;
-            SDL_Rect icon{24, y + 1, 10, 10};
+            int y = hud_rect.y + 8 + i * 16;
+            SDL_Rect icon{hud_rect.x + 8, y + 1, 10, 10};
             SDL_SetRenderDrawColor(renderer, bars[i].color.r, bars[i].color.g, bars[i].color.b, 255);
             SDL_RenderFillRect(renderer, &icon);
-            SDL_Rect track{40, y + 2, 120, 8};
+            SDL_Rect track{hud_rect.x + 24, y + 2, 120, 8};
             SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
             SDL_RenderFillRect(renderer, &track);
             int fill_w = static_cast<int>(std::max(0.0f, std::min(100.0f, bars[i].value)) * 1.2f);
-            SDL_Rect fill{40, y + 2, fill_w, 8};
+            SDL_Rect fill{hud_rect.x + 24, y + 2, fill_w, 8};
             SDL_SetRenderDrawColor(renderer, bars[i].color.r, bars[i].color.g, bars[i].color.b, 255);
             SDL_RenderFillRect(renderer, &fill);
         }
         // Alignment gauge (-1.0 crimson/obsidian .. +1.0 gold/cyan)
         {
-            int ay = 106;
-            SDL_Rect a_icon{24, ay + 1, 10, 10};
+            int ay = hud_rect.y + 90;
+            SDL_Rect a_icon{hud_rect.x + 8, ay + 1, 10, 10};
             SDL_SetRenderDrawColor(renderer, morph.hand_primary.r, morph.hand_primary.g, morph.hand_primary.b, 255);
             SDL_RenderFillRect(renderer, &a_icon);
-            SDL_Rect a_track{40, ay + 2, 120, 8};
+            SDL_Rect a_track{hud_rect.x + 24, ay + 2, 120, 8};
             SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
             SDL_RenderFillRect(renderer, &a_track);
-            int marker_x = 40 + static_cast<int>((world.alignment + 1.0f) * 0.5f * 114.0f);
+            int marker_x = (hud_rect.x + 24) + static_cast<int>((world.alignment + 1.0f) * 0.5f * 114.0f);
             SDL_Rect marker{marker_x, ay, 6, 12};
             SDL_SetRenderDrawColor(renderer, morph.hand_accent.r, morph.hand_accent.g, morph.hand_accent.b, 255);
             SDL_RenderFillRect(renderer, &marker);
@@ -681,7 +735,8 @@ int main(int argc, char* argv[]) {
 
         // Top-Center Duel Banner when Titan Duel is active or recently concluded
         if (world.duel.active || world.duel.outcome_banner_timer > 0.0f) {
-            SDL_Rect duel_bg{460, 16, 360, 36};
+            const bw::SafeRect duel_rect = bw::SafeZone::clamp_rect({460, safe.y, 360, 36}, safe);
+            SDL_Rect duel_bg{duel_rect.x, duel_rect.y, duel_rect.w, duel_rect.h};
             SDL_SetRenderDrawColor(renderer, 15, 23, 42, 230);
             SDL_RenderFillRect(renderer, &duel_bg);
             SDL_Color border = world.duel.active
@@ -694,17 +749,51 @@ int main(int argc, char* argv[]) {
 
             int p_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.creature.hp / world.creature.max_hp)) * 140.0f);
             int r_w = static_cast<int>(std::max(0.0f, std::min(1.0f, world.rival.hp / world.rival.max_hp)) * 140.0f);
-            SDL_Rect p_track{476, 28, 140, 12};
-            SDL_Rect r_track{664, 28, 140, 12};
+            SDL_Rect p_track{duel_rect.x + 16, duel_rect.y + 12, 140, 12};
+            SDL_Rect r_track{duel_rect.x + 204, duel_rect.y + 12, 140, 12};
             SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
             SDL_RenderFillRect(renderer, &p_track);
             SDL_RenderFillRect(renderer, &r_track);
-            SDL_Rect p_fill{476, 28, p_w, 12};
+            SDL_Rect p_fill{duel_rect.x + 16, duel_rect.y + 12, p_w, 12};
             SDL_SetRenderDrawColor(renderer, morph.hand_primary.r, morph.hand_primary.g, morph.hand_primary.b, 255);
             SDL_RenderFillRect(renderer, &p_fill);
-            SDL_Rect r_fill{664 + (140 - r_w), 28, r_w, 12};
+            SDL_Rect r_fill{duel_rect.x + 204 + (140 - r_w), duel_rect.y + 12, r_w, 12};
             SDL_SetRenderDrawColor(renderer, rival_morph.creature_aura.r, rival_morph.creature_aura.g, rival_morph.creature_aura.b, 255);
             SDL_RenderFillRect(renderer, &r_fill);
+        }
+
+        // Xbox XR-004 Controller Disconnect Prompt Overlay (centered inside 10-foot safe zone)
+        if (controller_prompt.should_pause_simulation()) {
+            const bw::SafeRect modal = bw::SafeZone::clamp_rect({420, 270, 440, 180}, safe);
+            SDL_Rect modal_bg{modal.x, modal.y, modal.w, modal.h};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 240);
+            SDL_RenderFillRect(renderer, &modal_bg);
+            bool pulse_on = std::fmod(controller_prompt.prompt_pulse_timer, 1.0f) < 0.6f;
+            SDL_Color accent = pulse_on ? SDL_Color{250, 204, 21, 255} : SDL_Color{56, 189, 248, 255};
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderDrawRect(renderer, &modal_bg);
+
+            // Stylized gamepad icon centered in modal
+            int cx = modal.x + modal.w / 2;
+            int cy = modal.y + 72;
+            SDL_Rect body{cx - 44, cy - 18, 88, 36};
+            SDL_Rect grip_l{cx - 48, cy + 8, 22, 24};
+            SDL_Rect grip_r{cx + 26, cy + 8, 22, 24};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &body);
+            SDL_RenderFillRect(renderer, &grip_l);
+            SDL_RenderFillRect(renderer, &grip_r);
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderDrawRect(renderer, &body);
+            // Pulsing Xbox/Guide button indicator
+            draw_circle_outline(renderer, cx, cy - 2, pulse_on ? 9 : 6);
+            // Reconnect status bar at bottom of modal
+            SDL_Rect bar{modal.x + 60, modal.y + 136, modal.w - 120, 10};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &bar);
+            SDL_Rect bar_fill{modal.x + 60, modal.y + 136, pulse_on ? (modal.w - 120) : (modal.w - 120) / 2, 10};
+            SDL_SetRenderDrawColor(renderer, accent.r, accent.g, accent.b, 255);
+            SDL_RenderFillRect(renderer, &bar_fill);
         }
 
         SDL_RenderPresent(renderer);

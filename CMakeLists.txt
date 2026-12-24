@@ -10,6 +10,7 @@ find_package(SDL2 REQUIRED)
 set(SOURCES
     src/main.cpp
     src/world.cpp
+    src/xbox_cert.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
@@ -80,5 +81,18 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
             target_compile_options(test_creature PRIVATE -Wall -Wextra -Wpedantic)
         endif()
         add_test(NAME creature_tests COMMAND test_creature)
+
+        add_executable(test_xbox_cert
+            tests/test_xbox_cert.cpp
+            src/world.cpp
+            src/xbox_cert.cpp
+        )
+        target_include_directories(test_xbox_cert PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_compile_options(test_xbox_cert PRIVATE /W4)
+        else()
+            target_compile_options(test_xbox_cert PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME xbox_cert_tests COMMAND test_xbox_cert)
     endif()
 endif()
