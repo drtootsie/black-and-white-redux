@@ -162,6 +162,13 @@ enum class CreatureMiracle {
     Fireball = 2,
 };
 
+enum class CreatureBoon {
+    SunlitFur = 0,
+    StormClaws = 1,
+    AegisHide = 2,
+    SwiftPaws = 3,
+};
+
 enum class FeedbackKind {
     None,
     Pet,
@@ -183,12 +190,15 @@ struct MiracleMemory {
 struct Creature {
     static constexpr size_t kHabitCount = 9;
     static constexpr size_t kMiracleCount = 3;
+    static constexpr size_t kBoonCount = 4;
     static constexpr float kBaseMoveSpeed = 110.0f;
     static constexpr float kDefaultHabitDuration = 3.5f;
     static constexpr float kChoreCooldown = 2.5f;
     static constexpr float kMiracleCooldown = 6.0f;
     static constexpr float kBaseMaxHp = 100.0f;
     static constexpr float kBaseAttackCooldown = 0.95f;
+    static constexpr float kSunlitFurRegenPerSec = 2.5f;
+    static constexpr float kAegisHideBonusHp = 25.0f;
 
     CreatureSpecies species = CreatureSpecies::Wolf;
     CreatureStats stats{1.35f, 0.90f, 1.00f};
@@ -214,6 +224,7 @@ struct Creature {
 
     std::array<HabitMemory, kHabitCount> memories{};
     std::array<MiracleMemory, kMiracleCount> miracle_memories{};
+    std::array<bool, kBoonCount> unlocked_boons{};
 
     static CreatureStats base_stats_for(CreatureSpecies s) {
         switch (s) {
@@ -267,6 +278,26 @@ struct Creature {
         return "Unknown";
     }
 
+    static const char* boon_name(CreatureBoon b) {
+        switch (b) {
+        case CreatureBoon::SunlitFur:  return "Sunlit Fur";
+        case CreatureBoon::StormClaws: return "Storm Claws";
+        case CreatureBoon::AegisHide:  return "Aegis Hide";
+        case CreatureBoon::SwiftPaws:  return "Swift Paws";
+        }
+        return "Unknown";
+    }
+
+    static const char* boon_description(CreatureBoon b) {
+        switch (b) {
+        case CreatureBoon::SunlitFur:  return "+2.5 HP/s regen & +20% healing";
+        case CreatureBoon::StormClaws: return "+30% melee dmg & +15% attack speed";
+        case CreatureBoon::AegisHide:  return "+25 Max HP & -20% damage taken";
+        case CreatureBoon::SwiftPaws:  return "+20% move speed & +25% learning";
+        }
+        return "";
+    }
+
     static constexpr bool is_chore(CreatureHabit h) {
         return h == CreatureHabit::WaterCrops ||
                h == CreatureHabit::ChopWood ||
@@ -280,6 +311,39 @@ struct Creature {
 
     static constexpr size_t miracle_index(CreatureMiracle m) {
         return static_cast<size_t>(m);
+    }
+
+    static constexpr size_t boon_index(CreatureBoon b) {
+        return static_cast<size_t>(b);
+    }
+
+    bool has_boon(CreatureBoon b) const {
+        return unlocked_boons[boon_index(b)];
+    }
+
+    bool unlock_boon(CreatureBoon b) {
+        size_t idx = boon_index(b);
+        if (unlocked_boons[idx]) return false;
+        unlocked_boons[idx] = true;
+        if (b == CreatureBoon::AegisHide) {
+            max_hp += kAegisHideBonusHp;
+            hp = std::min(max_hp, hp + kAegisHideBonusHp);
+        }
+        return true;
+    }
+
+    int unlocked_boon_count() const {
+        int count = 0;
+        for (bool unlocked : unlocked_boons) {
+            if (unlocked) ++count;
+        }
+        return count;
+    }
+
+    void clear_boons() {
+        unlocked_boons.fill(false);
+        max_hp = kBaseMaxHp;
+        hp = std::min(hp, max_hp);
     }
 
     void select_species(CreatureSpecies s) {
@@ -306,24 +370,33 @@ struct Creature {
     }
 
     float learning_multiplier() const {
-        return stats.curiosity * (leash == LeashKind::Learning ? 2.0f : 1.0f);
+        float boon_mult = has_boon(CreatureBoon::SwiftPaws) ? 1.25f : 1.0f;
+        return stats.curiosity * (leash == LeashKind::Learning ? 2.0f : 1.0f) * boon_mult;
+    }
+
+    float speed_multiplier() const {
+        return has_boon(CreatureBoon::SwiftPaws) ? 1.20f : 1.0f;
     }
 
     float melee_damage() const {
         float leash_mult = (leash == LeashKind::Aggression) ? 1.25f : 1.0f;
-        return 12.0f * stats.strength * leash_mult;
+        float boon_mult = has_boon(CreatureBoon::StormClaws) ? 1.30f : 1.0f;
+        return 12.0f * stats.strength * leash_mult * boon_mult;
     }
 
     float attack_interval() const {
-        return kBaseAttackCooldown / std::max(0.6f, stats.speed);
+        float boon_speed = has_boon(CreatureBoon::StormClaws) ? 1.15f : 1.0f;
+        return kBaseAttackCooldown / (std::max(0.6f, stats.speed) * boon_speed);
     }
 
     void heal(float amount) {
-        hp = std::min(max_hp, hp + std::max(0.0f, amount));
+        float boon_mult = has_boon(CreatureBoon::SunlitFur) ? 1.20f : 1.0f;
+        hp = std::min(max_hp, hp + std::max(0.0f, amount) * boon_mult);
     }
 
     bool take_damage(float amount) {
-        hp = std::max(0.0f, hp - std::max(0.0f, amount));
+        float dmg_mult = has_boon(CreatureBoon::AegisHide) ? 0.80f : 1.0f;
+        hp = std::max(0.0f, hp - std::max(0.0f, amount) * dmg_mult);
         hit_flash_timer = 0.35f;
         return hp <= 0.0f;
     }

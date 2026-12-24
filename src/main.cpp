@@ -14,6 +14,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "achievements.hpp"
 #include "audio.hpp"
 #include "game_feel.hpp"
 #include "god_hand.hpp"
@@ -24,6 +25,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 namespace {
 
@@ -68,6 +70,16 @@ SDL_Color color_for_creature_miracle(bw::CreatureMiracle m) {
     case bw::CreatureMiracle::Water:    return {56, 189, 248, 255};
     case bw::CreatureMiracle::Food:     return {250, 204, 21, 255};
     case bw::CreatureMiracle::Fireball: return {239, 68, 68, 255};
+    }
+    return {255, 255, 255, 255};
+}
+
+SDL_Color color_for_boon(bw::CreatureBoon b) {
+    switch (b) {
+    case bw::CreatureBoon::SunlitFur:  return {250, 204, 21, 255};
+    case bw::CreatureBoon::StormClaws: return {56, 189, 248, 255};
+    case bw::CreatureBoon::AegisHide:  return {167, 139, 250, 255};
+    case bw::CreatureBoon::SwiftPaws:  return {52, 211, 153, 255};
     }
     return {255, 255, 255, 255};
 }
@@ -129,6 +141,13 @@ int main(int argc, char* argv[]) {
     bw::MenuState menu{};
     bw::RumbleManager rumble{};
     bw::CreatureSpecies title_species = world.creature.species;
+
+    bw::AchievementStore achievements;
+    if (char* pref_path = SDL_GetPrefPath("PepperPancoast", "BlackAndWhiteRedux")) {
+        achievements.set_save_path(std::string(pref_path) + "achievements.json");
+        SDL_free(pref_path);
+        achievements.load();
+    }
 
     auto emit_rumble = [&](bw::RumbleEvent ev) {
         bw::RumblePulse pulse = rumble.trigger(ev, settings);
@@ -265,6 +284,16 @@ int main(int argc, char* argv[]) {
             }
 
             if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+                if (world.boon_choice_pending) {
+                    if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
+                        world.cycle_boon_choice(-1);
+                    } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
+                        world.cycle_boon_choice(1);
+                    } else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
+                        world.claim_selected_boon();
+                    }
+                    continue;
+                }
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
                     bool was_holding = (world.hand.held_id != -1);
                     if (world.try_grab_or_release()) {
@@ -338,6 +367,21 @@ int main(int argc, char* argv[]) {
                 if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_p) {
                     menu.open_pause();
                     audio.play(bw::SfxKind::MenuBack);
+                }
+                if (world.boon_choice_pending) {
+                    if (e.key.keysym.sym == SDLK_LEFT) {
+                        world.cycle_boon_choice(-1);
+                        audio.play(bw::SfxKind::MenuMove);
+                    }
+                    if (e.key.keysym.sym == SDLK_RIGHT) {
+                        world.cycle_boon_choice(1);
+                        audio.play(bw::SfxKind::MenuMove);
+                    }
+                    if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_SPACE) {
+                        world.claim_selected_boon();
+                        audio.play(bw::SfxKind::MenuConfirm);
+                    }
+                    continue;
                 }
                 if (e.key.keysym.sym == SDLK_SPACE) {
                     bool was_holding = (world.hand.held_id != -1);
@@ -505,6 +549,10 @@ int main(int argc, char* argv[]) {
             }
             prev_clash_timer = world.duel.clash_timer;
         }
+        if (menu.screen == bw::GameScreen::Playing) {
+            achievements.evaluate(world);
+        }
+        achievements.step_toasts(dt);
 
         menu.step(dt, world.wheel_open && menu.screen == bw::GameScreen::Playing);
         rumble.step(dt);
@@ -761,6 +809,16 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Unlocked Titan Boon pips (Sunlit Fur, Storm Claws, Aegis Hide, Swift Paws)
+        for (size_t bi = 0; bi < bw::Creature::kBoonCount; ++bi) {
+            auto boon = static_cast<bw::CreatureBoon>(bi);
+            if (!world.creature.has_boon(boon)) continue;
+            SDL_Color bc = color_for_boon(boon);
+            SDL_SetRenderDrawColor(renderer, bc.r, bc.g, bc.b, 255);
+            SDL_Rect bpip{cx - 16 + static_cast<int>(bi) * 9, cy + cr + 12, 6, 6};
+            SDL_RenderFillRect(renderer, &bpip);
+        }
+
         if (world.creature.feedback_timer > 0.0f) {
             if (world.creature.last_feedback == bw::FeedbackKind::Pet) {
                 SDL_SetRenderDrawColor(renderer, 52, 211, 153, 255);
@@ -1012,6 +1070,80 @@ int main(int argc, char* argv[]) {
             SDL_RenderFillRect(renderer, &r_fill);
         }
 
+        // Between-Island Hades Boon Draft Overlay (D-Pad Left/Right + A to claim)
+        if (world.boon_choice_pending && !world.offered_boons.empty()) {
+            SDL_Rect panel{260, 210, 760, 220};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 235);
+            SDL_RenderFillRect(renderer, &panel);
+            SDL_SetRenderDrawColor(renderer, 250, 204, 21, 255);
+            SDL_RenderDrawRect(renderer, &panel);
+
+            const int card_w = 210;
+            const int card_h = 150;
+            const int gap = 24;
+            const int count = static_cast<int>(world.offered_boons.size());
+            const int total_w = count * card_w + (count - 1) * gap;
+            const int start_x = 640 - total_w / 2;
+            for (int i = 0; i < count; ++i) {
+                SDL_Color bc = color_for_boon(world.offered_boons[static_cast<size_t>(i)]);
+                bool selected = (static_cast<size_t>(i) == world.boon_selection_index);
+                SDL_Rect card{start_x + i * (card_w + gap), 245, card_w, card_h};
+                SDL_SetRenderDrawColor(renderer, selected ? 30 : 20, selected ? 41 : 28, selected ? 59 : 42, 255);
+                SDL_RenderFillRect(renderer, &card);
+                SDL_SetRenderDrawColor(renderer, bc.r, bc.g, bc.b, 255);
+                SDL_RenderDrawRect(renderer, &card);
+                if (selected) {
+                    SDL_Rect inner{card.x + 3, card.y + 3, card.w - 6, card.h - 6};
+                    SDL_RenderDrawRect(renderer, &inner);
+                }
+                SDL_Rect emblem{card.x + card.w / 2 - 18, card.y + 24, 36, 36};
+                SDL_RenderFillRect(renderer, &emblem);
+            }
+        }
+
+        // Top-Right Achievement Toast Banner
+        if (const bw::AchievementToast* toast = achievements.active_toast()) {
+            constexpr int kToastW = 260;
+            constexpr int kToastH = 52;
+            constexpr int kToastX = 1280 - kToastW - 16;
+            constexpr int kToastY = 16;
+            SDL_Rect toast_bg{kToastX, kToastY, kToastW, kToastH};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 235);
+            SDL_RenderFillRect(renderer, &toast_bg);
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderDrawRect(renderer, &toast_bg);
+
+            // Trophy / crest emblem on the left of the toast
+            SDL_Rect badge_outer{kToastX + 10, kToastY + 10, 28, 28};
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderFillRect(renderer, &badge_outer);
+            SDL_Rect badge_inner{kToastX + 16, kToastY + 16, 16, 16};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+            SDL_RenderFillRect(renderer, &badge_inner);
+            SDL_Rect badge_core{kToastX + 20, kToastY + 20, 8, 8};
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+            SDL_RenderFillRect(renderer, &badge_core);
+
+            // Visual title/description bars + remaining-time progress bar
+            SDL_Rect title_bar{kToastX + 48, kToastY + 14, 140, 7};
+            SDL_SetRenderDrawColor(renderer, 241, 245, 249, 255);
+            SDL_RenderFillRect(renderer, &title_bar);
+            SDL_Rect desc_bar{kToastX + 48, kToastY + 27, 188, 5};
+            SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+            SDL_RenderFillRect(renderer, &desc_bar);
+
+            float ratio = toast->duration > 0.0f
+                ? std::max(0.0f, std::min(1.0f, toast->timer / toast->duration))
+                : 0.0f;
+            SDL_Rect timer_track{kToastX + 10, kToastY + kToastH - 8, kToastW - 20, 3};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &timer_track);
+            SDL_Rect timer_fill{kToastX + 10, kToastY + kToastH - 8,
+                static_cast<int>(static_cast<float>(kToastW - 20) * ratio), 3};
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderFillRect(renderer, &timer_fill);
+        }
+
         // Bottom-Center Controls Hint Strip (inside Safe Zone)
         if (menu.screen == bw::GameScreen::Playing) {
             int bw_bar = sc_i(560);
@@ -1107,7 +1239,6 @@ int main(int argc, char* argv[]) {
                 bw::ui::draw_text_centered(renderer, 640, panel.y + panel_h - 24, "B/START/ESC: RESUME   A: CONFIRM", 1, SDL_Color{100, 116, 139, 255});
             }
         }
-
         SDL_RenderPresent(renderer);
     }
 

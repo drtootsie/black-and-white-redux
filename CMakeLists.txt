@@ -10,6 +10,7 @@ find_package(SDL2 REQUIRED)
 set(SOURCES
     src/main.cpp
     src/world.cpp
+    src/achievements.cpp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
@@ -91,5 +92,18 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
             target_compile_options(test_game_feel PRIVATE -Wall -Wextra -Wpedantic)
         endif()
         add_test(NAME game_feel_tests COMMAND test_game_feel)
+
+        add_executable(test_achievements
+            tests/test_achievements.cpp
+            src/achievements.cpp
+            src/world.cpp
+        )
+        target_include_directories(test_achievements PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(MSVC)
+            target_compile_options(test_achievements PRIVATE /W4)
+        else()
+            target_compile_options(test_achievements PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME achievement_tests COMMAND test_achievements)
     endif()
 endif()
