@@ -14,12 +14,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #endif
 
+#include "achievements.hpp"
 #include "god_hand.hpp"
 #include "world.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 
 namespace {
 
@@ -116,6 +118,13 @@ int main(int argc, char* argv[]) {
 
     bw::World world;
     world.init_default_objects();
+
+    bw::AchievementStore achievements;
+    if (char* pref_path = SDL_GetPrefPath("PepperPancoast", "BlackAndWhiteRedux")) {
+        achievements.set_save_path(std::string(pref_path) + "achievements.json");
+        SDL_free(pref_path);
+        achievements.load();
+    }
 
     bool running = true;
     bool lt_down = false;
@@ -267,6 +276,8 @@ int main(int argc, char* argv[]) {
             }
         }
         world.step(dt);
+        achievements.evaluate(world);
+        achievements.step_toasts(dt);
 
         SDL_SetRenderDrawColor(renderer, 18, 21, 33, 255);
         SDL_RenderClear(renderer);
@@ -705,6 +716,49 @@ int main(int argc, char* argv[]) {
             SDL_Rect r_fill{664 + (140 - r_w), 28, r_w, 12};
             SDL_SetRenderDrawColor(renderer, rival_morph.creature_aura.r, rival_morph.creature_aura.g, rival_morph.creature_aura.b, 255);
             SDL_RenderFillRect(renderer, &r_fill);
+        }
+
+        // Top-Right Achievement Toast Banner
+        if (const bw::AchievementToast* toast = achievements.active_toast()) {
+            constexpr int kToastW = 260;
+            constexpr int kToastH = 52;
+            constexpr int kToastX = 1280 - kToastW - 16;
+            constexpr int kToastY = 16;
+            SDL_Rect toast_bg{kToastX, kToastY, kToastW, kToastH};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 235);
+            SDL_RenderFillRect(renderer, &toast_bg);
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderDrawRect(renderer, &toast_bg);
+
+            // Trophy / crest emblem on the left of the toast
+            SDL_Rect badge_outer{kToastX + 10, kToastY + 10, 28, 28};
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderFillRect(renderer, &badge_outer);
+            SDL_Rect badge_inner{kToastX + 16, kToastY + 16, 16, 16};
+            SDL_SetRenderDrawColor(renderer, 15, 23, 42, 255);
+            SDL_RenderFillRect(renderer, &badge_inner);
+            SDL_Rect badge_core{kToastX + 20, kToastY + 20, 8, 8};
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+            SDL_RenderFillRect(renderer, &badge_core);
+
+            // Visual title/description bars + remaining-time progress bar
+            SDL_Rect title_bar{kToastX + 48, kToastY + 14, 140, 7};
+            SDL_SetRenderDrawColor(renderer, 241, 245, 249, 255);
+            SDL_RenderFillRect(renderer, &title_bar);
+            SDL_Rect desc_bar{kToastX + 48, kToastY + 27, 188, 5};
+            SDL_SetRenderDrawColor(renderer, 148, 163, 184, 255);
+            SDL_RenderFillRect(renderer, &desc_bar);
+
+            float ratio = toast->duration > 0.0f
+                ? std::max(0.0f, std::min(1.0f, toast->timer / toast->duration))
+                : 0.0f;
+            SDL_Rect timer_track{kToastX + 10, kToastY + kToastH - 8, kToastW - 20, 3};
+            SDL_SetRenderDrawColor(renderer, 30, 41, 59, 255);
+            SDL_RenderFillRect(renderer, &timer_track);
+            SDL_Rect timer_fill{kToastX + 10, kToastY + kToastH - 8,
+                static_cast<int>(static_cast<float>(kToastW - 20) * ratio), 3};
+            SDL_SetRenderDrawColor(renderer, toast->accent.r, toast->accent.g, toast->accent.b, 255);
+            SDL_RenderFillRect(renderer, &timer_fill);
         }
 
         SDL_RenderPresent(renderer);
