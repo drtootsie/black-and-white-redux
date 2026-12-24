@@ -674,6 +674,66 @@ void test_rival_creature_duel_hand_to_hand_and_miracles() {
     CHECK(near(world.creature.hp, world.creature.max_hp * 0.5f));
 }
 
+void test_creature_trait_boons_between_islands() {
+    bw::World world;
+    world.init_default_objects();
+    CHECK(world.current_island == 1);
+    CHECK(!world.boon_choice_pending);
+    CHECK(!world.all_neutral_towns_converted());
+
+    // Converting all neutral towns on Island 1 automatically triggers the Hades Boon Draft
+    for (auto& town : world.neutral_towns) {
+        town.converted = true;
+        town.belief = 100.0f;
+    }
+    world.step(0.05f);
+    CHECK(world.island_cleared);
+    CHECK(world.boon_choice_pending);
+    CHECK(world.offered_boons.size() == 3);
+    CHECK(world.offered_boons[0] == bw::CreatureBoon::SunlitFur);
+    CHECK(world.offered_boons[1] == bw::CreatureBoon::StormClaws);
+    CHECK(world.offered_boons[2] == bw::CreatureBoon::AegisHide);
+
+    // Cycle selection with D-Pad / arrow logic and claim Sunlit Fur
+    world.cycle_boon_choice(1);
+    CHECK(world.boon_selection_index == 1);
+    world.cycle_boon_choice(-1);
+    CHECK(world.boon_selection_index == 0);
+    CHECK(world.claim_selected_boon());
+
+    CHECK(!world.boon_choice_pending);
+    CHECK(world.current_island == 2);
+    CHECK(world.creature.has_boon(bw::CreatureBoon::SunlitFur));
+    CHECK(!world.all_neutral_towns_converted());
+    CHECK(world.rival.max_hp > 100.0f); // Escalated rival on Island 2
+
+    // Verify Sunlit Fur passive HP regeneration during step_creature
+    world.creature.hp = 60.0f;
+    world.step_creature(2.0f);
+    CHECK(world.creature.hp > 65.0f); // +2.5 * 2 * 1.20 = +6.0 HP
+
+    // Clear Island 2 and claim Storm Claws
+    for (auto& town : world.neutral_towns) {
+        town.converted = true;
+        town.belief = 100.0f;
+    }
+    world.step(0.05f);
+    CHECK(world.boon_choice_pending);
+    CHECK(world.offered_boons.size() == 3);
+    // SunlitFur is already unlocked, so Island 2 pool offers StormClaws, AegisHide, SwiftPaws
+    bool has_sunlit_again = false;
+    size_t storm_idx = 0;
+    for (size_t i = 0; i < world.offered_boons.size(); ++i) {
+        if (world.offered_boons[i] == bw::CreatureBoon::SunlitFur) has_sunlit_again = true;
+        if (world.offered_boons[i] == bw::CreatureBoon::StormClaws) storm_idx = i;
+    }
+    CHECK(!has_sunlit_again);
+    CHECK(world.claim_boon_choice(storm_idx));
+    CHECK(world.current_island == 3);
+    CHECK(world.creature.has_boon(bw::CreatureBoon::SunlitFur));
+    CHECK(world.creature.has_boon(bw::CreatureBoon::StormClaws));
+}
+
 } // namespace
 
 int main() {
@@ -697,6 +757,7 @@ int main() {
     test_creature_leashes_and_miracles();
     test_alignment_morphing_from_world_actions();
     test_rival_creature_duel_hand_to_hand_and_miracles();
+    test_creature_trait_boons_between_islands();
 
     if (g_failures == 0) {
         std::cout << "All world tests passed.\n";

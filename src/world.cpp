@@ -52,6 +52,11 @@ void World::init_default_objects() {
     rival = RivalCreature{};
     rival.pos = rival_shrine_pos;
     duel = DuelState{};
+    current_island = 1;
+    island_cleared = false;
+    boon_choice_pending = false;
+    offered_boons.clear();
+    boon_selection_index = 0;
     auto add = [&](ObjectKind kind, float x, float y, float radius, float mass) {
         objects.push_back(WorldObject{next_object_id++, kind, {x, y}, {0.0f, 0.0f}, radius, mass, false});
     };
@@ -134,6 +139,11 @@ void World::step(float dt) {
         active_miracles.end());
 
     step_village(dt);
+
+    if (!island_cleared && !boon_choice_pending && all_neutral_towns_converted()) {
+        island_cleared = true;
+        offer_island_boons();
+    }
 }
 
 void World::step_village(float dt) {
@@ -918,10 +928,14 @@ void World::step_creature(float dt) {
     float dy = target.y - creature.pos.y;
     float dist = std::sqrt(dx * dx + dy * dy);
     if (dist > 6.0f) {
-        float speed = Creature::kBaseMoveSpeed * creature.stats.speed;
+        float speed = Creature::kBaseMoveSpeed * creature.stats.speed * creature.speed_multiplier();
         float step_dist = std::min(dist, speed * dt);
         creature.pos.x += (dx / dist) * step_dist;
         creature.pos.y += (dy / dist) * step_dist;
+    }
+
+    if (creature.has_boon(CreatureBoon::SunlitFur) && creature.hp < creature.max_hp) {
+        creature.heal(Creature::kSunlitFurRegenPerSec * dt);
     }
 
     // Execute chore effects on arrival at the chore target
@@ -1235,6 +1249,84 @@ const WorldObject* World::find_nearest_grabbable() const {
 
 const WorldObject* World::find_held_object() const {
     return god_hand::find_held_object(hand, objects);
+}
+
+bool World::all_neutral_towns_converted() const {
+    if (neutral_towns.empty()) return false;
+    for (const auto& town : neutral_towns) {
+        if (!town.converted) return false;
+    }
+    return true;
+}
+
+std::vector<CreatureBoon> World::available_boon_pool() const {
+    std::vector<CreatureBoon> pool;
+    for (size_t i = 0; i < Creature::kBoonCount; ++i) {
+        auto boon = static_cast<CreatureBoon>(i);
+        if (!creature.has_boon(boon)) {
+            pool.push_back(boon);
+        }
+    }
+    return pool;
+}
+
+bool World::offer_island_boons(size_t max_choices) {
+    std::vector<CreatureBoon> pool = available_boon_pool();
+    if (pool.empty() || max_choices == 0) {
+        offered_boons.clear();
+        boon_choice_pending = false;
+        boon_selection_index = 0;
+        return false;
+    }
+
+    offered_boons.clear();
+    size_t count = std::min(max_choices, pool.size());
+    size_t start = static_cast<size_t>(std::max(0, current_island - 1)) % pool.size();
+    for (size_t i = 0; i < count; ++i) {
+        offered_boons.push_back(pool[(start + i) % pool.size()]);
+    }
+    boon_selection_index = 0;
+    boon_choice_pending = true;
+    return true;
+}
+
+void World::cycle_boon_choice(int delta) {
+    if (!boon_choice_pending || offered_boons.empty()) return;
+    int n = static_cast<int>(offered_boons.size());
+    int cur = static_cast<int>(boon_selection_index);
+    int next = (cur + delta) % n;
+    if (next < 0) next += n;
+    boon_selection_index = static_cast<size_t>(next);
+}
+
+bool World::claim_boon_choice(size_t index) {
+    if (!boon_choice_pending || index >= offered_boons.size()) return false;
+    creature.unlock_boon(offered_boons[index]);
+    offered_boons.clear();
+    boon_choice_pending = false;
+    boon_selection_index = 0;
+    advance_island();
+    return true;
+}
+
+bool World::claim_selected_boon() {
+    return claim_boon_choice(boon_selection_index);
+}
+
+void World::advance_island() {
+    ++current_island;
+    island_cleared = false;
+    village.influence_radius = kBaseInfluenceRadius;
+    creature.heal(creature.max_hp);
+    duel.active = false;
+    rival = RivalCreature{};
+    rival.pos = rival_shrine_pos;
+    rival.max_hp = 100.0f + static_cast<float>(current_island - 1) * 20.0f;
+    rival.hp = rival.max_hp;
+    rival.alignment = (alignment >= 0.0f) ? -0.75f : 0.75f;
+    neutral_towns.clear();
+    neutral_towns.push_back(NeutralTown{1, {220.0f, 220.0f}, 56.0f, 0.0f, 0.0f, false});
+    neutral_towns.push_back(NeutralTown{2, {1040.0f, 240.0f}, 56.0f, 0.0f, 0.0f, false});
 }
 
 } // namespace bw

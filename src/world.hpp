@@ -141,6 +141,11 @@ public:
     std::vector<WorldObject> objects;
     std::vector<NeutralTown> neutral_towns;
     std::vector<ActiveMiracle> active_miracles;
+    int current_island = 1;
+    bool island_cleared = false;
+    bool boon_choice_pending = false;
+    std::vector<CreatureBoon> offered_boons;
+    size_t boon_selection_index = 0;
     bool wheel_open = false;
     MiracleKind wheel_selection = MiracleKind::FoodBounty;
     bool recording_gesture = false;
@@ -255,6 +260,27 @@ public:
 
     /// Returns true if the given world position lies inside the village's glowing influence ring.
     bool is_within_influence(Vec2 p) const;
+
+    /// Returns true if every neutral town on the current island has been converted.
+    bool all_neutral_towns_converted() const;
+
+    /// Returns all CreatureBoons not yet unlocked by the Titan.
+    std::vector<CreatureBoon> available_boon_pool() const;
+
+    /// Open a Hades-style between-island Boon draft (up to max_choices locked boons).
+    bool offer_island_boons(size_t max_choices = 3);
+
+    /// Cycle the highlighted Boon card in the active between-island draft.
+    void cycle_boon_choice(int delta = 1);
+
+    /// Unlock the Boon at the given offered_boons index and advance to the next island.
+    bool claim_boon_choice(size_t index);
+
+    /// Unlock the currently highlighted Boon choice and advance to the next island.
+    bool claim_selected_boon();
+
+    /// Advance to the next island, resetting neutral towns while preserving the Titan's unlocked Boons.
+    void advance_island();
 
     /// Returns the nearest grabbable object under the hand, or nullptr if none in range.
     const WorldObject* find_nearest_grabbable() const;
