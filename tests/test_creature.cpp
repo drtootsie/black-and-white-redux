@@ -237,6 +237,51 @@ void test_creature_combat_stats_and_damage() {
     CHECK(near(wolf.hp, 0.0f));
 }
 
+void test_creature_boons_hades_passives() {
+    CHECK(std::strcmp(bw::Creature::boon_name(bw::CreatureBoon::SunlitFur), "Sunlit Fur") == 0);
+    CHECK(std::strcmp(bw::Creature::boon_name(bw::CreatureBoon::StormClaws), "Storm Claws") == 0);
+    CHECK(std::strcmp(bw::Creature::boon_name(bw::CreatureBoon::AegisHide), "Aegis Hide") == 0);
+    CHECK(std::strcmp(bw::Creature::boon_name(bw::CreatureBoon::SwiftPaws), "Swift Paws") == 0);
+
+    bw::Creature c;
+    c.select_species(bw::CreatureSpecies::Wolf);
+    CHECK(c.unlocked_boon_count() == 0);
+    CHECK(!c.has_boon(bw::CreatureBoon::SunlitFur));
+
+    // Storm Claws: +30% melee damage and +15% attack speed (shorter interval)
+    float base_dmg = c.melee_damage();
+    float base_interval = c.attack_interval();
+    CHECK(c.unlock_boon(bw::CreatureBoon::StormClaws));
+    CHECK(!c.unlock_boon(bw::CreatureBoon::StormClaws)); // Idempotent
+    CHECK(c.has_boon(bw::CreatureBoon::StormClaws));
+    CHECK(near(c.melee_damage(), base_dmg * 1.30f));
+    CHECK(near(c.attack_interval(), base_interval / 1.15f));
+
+    // Sunlit Fur: +20% healing received
+    c.hp = 50.0f;
+    CHECK(c.unlock_boon(bw::CreatureBoon::SunlitFur));
+    c.heal(10.0f);
+    CHECK(near(c.hp, 62.0f));
+
+    // Aegis Hide: +25 Max HP and -20% damage taken
+    CHECK(c.unlock_boon(bw::CreatureBoon::AegisHide));
+    CHECK(near(c.max_hp, bw::Creature::kBaseMaxHp + bw::Creature::kAegisHideBonusHp));
+    float hp_before = c.hp;
+    c.take_damage(20.0f);
+    CHECK(near(c.hp, hp_before - 16.0f));
+
+    // Swift Paws: +20% movement speed and +25% learning multiplier
+    float base_learn = c.learning_multiplier();
+    CHECK(c.unlock_boon(bw::CreatureBoon::SwiftPaws));
+    CHECK(near(c.speed_multiplier(), 1.20f));
+    CHECK(near(c.learning_multiplier(), base_learn * 1.25f));
+    CHECK(c.unlocked_boon_count() == 4);
+
+    c.clear_boons();
+    CHECK(c.unlocked_boon_count() == 0);
+    CHECK(near(c.max_hp, bw::Creature::kBaseMaxHp));
+}
+
 } // namespace
 
 int main() {
@@ -247,6 +292,7 @@ int main() {
     test_creature_miracle_learning();
     test_alignment_morphing_gold_cyan_vs_crimson_obsidian();
     test_creature_combat_stats_and_damage();
+    test_creature_boons_hades_passives();
 
     if (g_failures == 0) {
         std::cout << "All creature tests passed.\n";
